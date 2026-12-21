@@ -11,6 +11,7 @@ Probar en la tablet en vertical y en un celular. Marcar ✅ / ❌ y anotar qué 
 - [ ] El orden de productos coincide con el recorrido real del área (izquierda a derecha, heladera por heladera).
 - [ ] Teclado: números, coma (solo una), borrar. Máximo 3 decimales.
 - [ ] − y + suman/restan 1 y nunca bajan de 0.
+- [ ] Tocar rápido + / − o el teclado no hace zoom (doble tap) y cuenta cada toque. El pellizco sí hace zoom.
 - [ ] "No hay (0)" guarda 0 y pasa al siguiente.
 - [ ] "Siguiente" sin tocar nada deja el producto **sin contar** (no 0).
 - [ ] Flecha atrás vuelve al anterior con su valor.
