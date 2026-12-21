@@ -1,0 +1,460 @@
+/* Stock semanal: app de conteo offline (Fase 1). Sin dependencias. */
+(function () {
+  'use strict';
+
+  const CLAVE_ESTADO = 'stock.estado.v1';
+  const CLAVE_ANT = 'stock.anterior.v1';
+  const CLAVE_URL = 'stock.url.v1';
+  const $app = document.getElementById('app');
+  const $dlg = document.getElementById('dlg');
+  const $toast = document.getElementById('toast');
+
+  let CAT = null;            // catalogo.json
+  let estado = null;         // conteo de la semana (localStorage)
+  let anterior = null;       // valores de la semana pasada {areaId: {k: n}}
+  let buffer = null;         // texto que se está tipeando en la pantalla de conteo
+  let bufferKey = null;
+
+  // ---------- utilidades ----------
+  const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+  const fmt = (n) => (n === null || n === undefined || n === '') ? '—' : String(Math.round(n * 1000) / 1000).replace('.', ',');
+  const pad = (n) => String(n).padStart(2, '0');
+  const iso = (d) => `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
+  const DIAS = ['Domingo', 'Lunes', 'Martes', 'Miércoles', 'Jueves', 'Viernes', 'Sábado'];
+
+  function lunesDe(d) {
+    const x = new Date(d.getFullYear(), d.getMonth(), d.getDate());
+    const dia = (x.getDay() + 6) % 7; // lunes = 0
+    x.setDate(x.getDate() - dia);
+    return iso(x);
+  }
+  function uuid() {
+    if (crypto.randomUUID) return crypto.randomUUID();
+    return 'xxxxxxxx-xxxx-4xxx-yxxx-xxxxxxxxxxxx'.replace(/[xy]/g, (c) => {
+      const r = (Math.random() * 16) | 0; return (c === 'x' ? r : (r & 3) | 8).toString(16);
+    });
+  }
+  function unidadPlural(u, n) {
+    if (n === 1) return u;
+    const m = { unidad: 'unidades', botella: 'botellas', caja: 'cajas', lata: 'latas', paquete: 'paquetes', maple: 'maples',
+      porción: 'porciones', porcion: 'porciones', pote: 'potes', pack: 'packs', rollo: 'rollos', bobina: 'bobinas', blister: 'blisters', litro: 'litros' };
+    return m[u] || u;
+  }
+  function toast(msg) {
+    $toast.textContent = msg; $toast.classList.add('ver');
+    clearTimeout(toast.t); toast.t = setTimeout(() => $toast.classList.remove('ver'), 2600);
+  }
+  const icono = {
+    atras: '<svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M15 18l-6-6 6-6"/></svg>',
+    sig: '<svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 12h14M13 6l6 6-6 6"/></svg>',
+    ok: '<svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 12l5 5L20 7"/></svg>',
+    alerta: '<svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 9v4M12 17h.01M10.3 3.9L1.8 18a2 2 0 0 0 1.7 3h17a2 2 0 0 0 1.7-3L13.7 3.9a2 2 0 0 0-3.4 0z"/></svg>',
+    lista: '<svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M8 6h13M8 12h13M8 18h13M3 6h.01M3 12h.01M3 18h.01"/></svg>'
+  };
+
+  // ---------- persistencia ----------
+  function guardar() { localStorage.setItem(CLAVE_ESTADO, JSON.stringify(estado)); }
+  function guardarAnterior() { localStorage.setItem(CLAVE_ANT, JSON.stringify(anterior)); }
+  function urlScript() { return (localStorage.getItem(CLAVE_URL) || (window.STOCK_CONFIG || {}).APPS_SCRIPT_URL || '').trim(); }
+
+  function cargarEstado() {
+    const semana = lunesDe(new Date());
+    try { estado = JSON.parse(localStorage.getItem(CLAVE_ESTADO)); } catch (e) { estado = null; }
+    try { anterior = JSON.parse(localStorage.getItem(CLAVE_ANT)); } catch (e) { anterior = null; }
+    if (!anterior) {
+      // primera vez: la "semana pasada" sale de la planilla de Excel
+      anterior = { semana: CAT.semana_anterior, origen: 'planilla', vals: {} };
+      CAT.areas.forEach((a) => { anterior.vals[a.id] = {}; a.items.forEach((it) => { if (it.ant !== undefined) anterior.vals[a.id][it.k] = it.ant; }); });
+      guardarAnterior();
+    }
+    if (!estado || !estado.areas) {
+      estado = { semana, responsable: estado?.responsable || '', areas: {}, cola: estado?.cola || [] };
+    } else if (estado.semana !== semana) {
+      // cambió la semana: lo contado pasa a ser "la semana pasada" (área por área)
+      Object.entries(estado.areas).forEach(([id, a]) => {
+        if (a.vals && Object.keys(a.vals).length) { anterior.vals[id] = a.vals; }
+      });
+      anterior.semana = estado.semana; anterior.origen = 'app';
+      guardarAnterior();
+      estado = { semana, responsable: estado.responsable, areas: {}, cola: estado.cola || [] };
+    }
+    CAT.areas.forEach((a) => { if (!estado.areas[a.id]) estado.areas[a.id] = { vals: {}, envio: null }; });
+    guardar();
+  }
+
+  // ---------- consultas ----------
+  const area = (id) => CAT.areas.find((a) => a.id === id);
+  const prod = (pid) => CAT.productos[pid];
+  const valorAnt = (aid, k) => (anterior.vals[aid] || {})[k];
+  function esRaro(aid, k, v) {
+    const ant = valorAnt(aid, k);
+    if (v === undefined || v === null) return false;
+    if (ant === undefined || ant === null || ant === 0) return v > 50; // sin referencia: solo valores muy grandes
+    return v > ant * 3 && v - ant > 2;
+  }
+  function resumenArea(a) {
+    const st = estado.areas[a.id];
+    let contados = 0, revisar = 0;
+    a.items.forEach((it) => {
+      const v = st.vals[it.k];
+      if (v !== undefined) { contados++; if (esRaro(a.id, it.k, v)) revisar++; }
+    });
+    return { total: a.items.length, contados, revisar, faltan: a.items.length - contados };
+  }
+  function estadoArea(a) {
+    const st = estado.areas[a.id];
+    const r = resumenArea(a);
+    if (st.envio && st.envio.estado === 'ok' && !st.envio.cambiosDespues) return { clase: 'listo', txt: `Enviado · ${r.contados} de ${r.total}` };
+    if (st.envio && st.envio.estado === 'cola' && !st.envio.cambiosDespues) return { clase: 'cola', txt: 'Listo · se envía al tener señal' };
+    if (r.contados === 0) return { clase: 'pend', txt: `Pendiente · ${r.total} productos` };
+    if (st.envio && st.envio.cambiosDespues) return { clase: 'curso', txt: `Con cambios sin enviar · ${r.contados} de ${r.total}` };
+    return { clase: 'curso', txt: `En curso · ${r.contados} de ${r.total}` };
+  }
+
+  // ---------- router ----------
+  function ir(hash) { if (location.hash === hash) render(); else location.hash = hash; }
+  function render() {
+    const partes = location.hash.replace(/^#\/?/, '').split('/').filter(Boolean);
+    window.scrollTo(0, 0);
+    if (partes[0] === 'area' && area(partes[1])) {
+      if (partes[2] === 'resumen') return pantallaResumen(area(partes[1]));
+      const i = Math.max(0, Math.min(parseInt(partes[2] || '0', 10) || 0, area(partes[1]).items.length - 1));
+      return pantallaConteo(area(partes[1]), i);
+    }
+    return pantallaInicio();
+  }
+
+  // ---------- Inicio ----------
+  function pantallaInicio() {
+    const hoy = new Date();
+    const estados = CAT.areas.map((a) => ({ a, e: estadoArea(a) }));
+    const listas = estados.filter((x) => x.e.clase === 'listo' || x.e.clase === 'cola').length;
+    const enCurso = estados.filter((x) => x.e.clase === 'curso').length;
+    const cola = estado.cola.length;
+    $app.innerHTML = `
+    <div class="pantalla">
+      <div class="inicio-cab">
+        <div>
+          <p class="sobre">Stock semanal · semana del ${esc(estado.semana.split('-').reverse().slice(0, 2).join('/'))}</p>
+          <h1 class="titulo-display">${DIAS[hoy.getDay()]} ${pad(hoy.getDate())}/${pad(hoy.getMonth() + 1)}</h1>
+          <p class="responsable">Responsable: <strong>${estado.responsable ? esc(estado.responsable) : 'sin cargar'}</strong>
+            <button class="link-btn" data-acc="responsable">${estado.responsable ? 'Cambiar' : 'Cargar nombre'}</button></p>
+        </div>
+      </div>
+      <section class="tarjeta progreso-gral" aria-label="Progreso de la semana">
+        <div class="fila"><p style="font-size:18px;font-weight:600">${listas} de ${CAT.areas.length} áreas listas</p>
+          <p class="sub">${enCurso} en curso</p></div>
+        <div class="barra" role="progressbar" aria-valuemin="0" aria-valuemax="${CAT.areas.length}" aria-valuenow="${listas}">
+          <span class="ok" style="width:${(listas / CAT.areas.length) * 100}%"></span>
+          <span class="curso" style="width:${(enCurso / CAT.areas.length) * 100}%"></span></div>
+      </section>
+      <div class="grilla-areas">
+        ${estados.map(({ a, e }) => `
+          <button class="area ${e.clase}" data-area="${esc(a.id)}">
+            <span class="chip">${esc(a.corto)}</span>
+            <span class="txt"><span class="nom">${esc(a.n)}</span><span class="est">${esc(e.txt)}</span></span>
+          </button>`).join('')}
+      </div>
+      <div class="pie">
+        <span class="estado-envio"><span class="punto ${cola ? 'cola' : ''}"></span>${cola ? `${cola} envío${cola > 1 ? 's' : ''} en cola${navigator.onLine ? '' : ' · sin conexión'}` : (urlScript() ? 'Todo enviado' : 'Planilla sin configurar')}</span>
+        <span style="display:flex;gap:8px">
+          ${cola && urlScript() ? '<button class="link-btn" data-acc="reintentar">Reintentar envío</button>' : ''}
+          <button class="link-btn" data-acc="config">Configuración</button>
+        </span>
+      </div>
+    </div>`;
+    $app.querySelectorAll('[data-area]').forEach((b) => b.addEventListener('click', () => abrirArea(b.dataset.area)));
+    $app.querySelector('[data-acc="responsable"]').addEventListener('click', () => pedirResponsable());
+    $app.querySelector('[data-acc="config"]').addEventListener('click', dialogoConfig);
+    const r = $app.querySelector('[data-acc="reintentar"]');
+    if (r) r.addEventListener('click', () => procesarCola(true));
+  }
+
+  function abrirArea(id) {
+    const go = () => {
+      const a = area(id);
+      const st = estado.areas[id];
+      const r = resumenArea(a);
+      if (st.envio && st.envio.estado !== 'error' && !st.envio.cambiosDespues) return ir(`#/area/${id}/resumen`);
+      // retoma en el primer producto sin contar
+      const i = a.items.findIndex((it) => st.vals[it.k] === undefined);
+      ir(r.faltan === 0 ? `#/area/${id}/resumen` : `#/area/${id}/${Math.max(0, i)}`);
+    };
+    if (!estado.responsable) pedirResponsable(go); else go();
+  }
+
+  function pedirResponsable(despues) {
+    $dlg.innerHTML = `<form method="dialog">
+      <h2>¿Quién cuenta hoy?</h2>
+      <label>Tu nombre<input name="n" autocomplete="name" required maxlength="40" value="${esc(estado.responsable)}"></label>
+      <div class="botones"><button class="btn btn-sec" value="cancel" formnovalidate>Cancelar</button><button class="btn btn-pri" value="ok">Guardar</button></div>
+    </form>`;
+    const f = $dlg.querySelector('form');
+    f.addEventListener('submit', (ev) => {
+      if (ev.submitter && ev.submitter.value === 'cancel') return;
+      const n = f.n.value.trim();
+      if (!n) { ev.preventDefault(); return; }
+      estado.responsable = n; guardar();
+      setTimeout(() => (despues ? despues() : render()), 0);
+    });
+    $dlg.showModal();
+    f.n.focus();
+  }
+
+  function dialogoConfig() {
+    $dlg.innerHTML = `<form method="dialog">
+      <h2>Configuración</h2>
+      <label>URL de la planilla (Apps Script)<input name="u" type="url" placeholder="https://script.google.com/macros/s/.../exec" value="${esc(urlScript())}"></label>
+      <p class="sub">Catálogo v${CAT.version} · ${Object.keys(CAT.productos).length} productos · semana pasada: ${esc(anterior.semana)} (${anterior.origen === 'planilla' ? 'de la planilla Excel' : anterior.origen === 'servidor' ? 'de Google Sheets' : 'de esta tablet'})</p>
+      <div class="botones"><button class="btn btn-sec" value="cancel" formnovalidate>Cancelar</button><button class="btn btn-pri" value="ok">Guardar</button></div>
+    </form>`;
+    const f = $dlg.querySelector('form');
+    f.addEventListener('submit', (ev) => {
+      if (ev.submitter && ev.submitter.value === 'cancel') return;
+      const u = f.u.value.trim();
+      if (u && !/^https:\/\/script\.google(usercontent)?\.com\//.test(u)) { ev.preventDefault(); toast('La URL tiene que ser de script.google.com'); return; }
+      if (u) localStorage.setItem(CLAVE_URL, u); else localStorage.removeItem(CLAVE_URL);
+      setTimeout(() => { render(); procesarCola(); traerAnterior(); }, 0);
+    });
+    $dlg.showModal();
+  }
+
+  // ---------- Conteo ----------
+  function pantallaConteo(a, i) {
+    const it = a.items[i];
+    const p = prod(it.p);
+    const st = estado.areas[a.id];
+    if (bufferKey !== a.id + '|' + it.k) {
+      bufferKey = a.id + '|' + it.k;
+      const v = st.vals[it.k];
+      buffer = v === undefined ? '' : String(v);
+    }
+    const total = a.items.length;
+    const ant = valorAnt(a.id, it.k);
+    const num = buffer === '' ? undefined : parseFloat(buffer);
+    const raro = esRaro(a.id, it.k, num);
+    $app.innerHTML = `
+    <div class="pantalla">
+      <div class="cab">
+        <a class="volver" href="#/" aria-label="Volver a las áreas">${icono.atras}</a>
+        <div class="centro"><h1>${esc(a.n)}</h1>${a.nota ? `<p class="sub">${esc(a.nota)}</p>` : ''}</div>
+        <a class="volver" href="#/area/${esc(a.id)}/resumen" aria-label="Ver resumen del área">${icono.lista}</a>
+        <p class="pos">${i + 1}<span> / ${total}</span></p>
+      </div>
+      <div class="barra barra-conteo" role="progressbar" aria-valuemin="0" aria-valuemax="${total}" aria-valuenow="${i + 1}"><span class="ok" style="width:${((i + 1) / total) * 100}%"></span></div>
+      <section class="tarjeta producto">
+        <div class="arriba">
+          <div><p class="sobre">${esc(p.c)}${it.s ? ' · ' + esc(it.s) : ''}</p><h2>${esc(p.n)}</h2></div>
+          <span class="unidad">${esc(p.u)}</span>
+        </div>
+        <div class="valor-fila">
+          <button class="mm" data-paso="-1" aria-label="Restar uno">−</button>
+          <div class="valor ${buffer === '' ? 'vacio' : ''} ${raro ? 'alerta' : ''}" aria-live="polite" aria-label="Cantidad">${buffer === '' ? '—' : esc(buffer.replace('.', ','))}</div>
+          <button class="mm" data-paso="1" aria-label="Sumar uno">+</button>
+        </div>
+        <p class="anterior">Semana pasada: <strong>${ant === undefined ? 'sin dato' : fmt(ant) + ' ' + esc(unidadPlural(p.u, ant))}</strong></p>
+        ${raro ? `<div class="aviso" role="status">${icono.alerta}Es mucho más que la semana pasada. ¿Revisás si falta una coma?</div>` : ''}
+      </section>
+      <div class="teclado">
+        ${['7', '8', '9', '4', '5', '6', '1', '2', '3', ',', '0', '⌫'].map((k) =>
+          `<button class="tecla" data-k="${k}" aria-label="${k === '⌫' ? 'Borrar' : k === ',' ? 'Coma decimal' : k}">${k}</button>`).join('')}
+      </div>
+      <div class="acciones">
+        <button class="btn btn-atras" data-acc="ant" aria-label="Producto anterior" ${i === 0 ? 'disabled' : ''}>${icono.atras}</button>
+        <button class="btn btn-sec" data-acc="cero">No hay (0)</button>
+        <button class="btn btn-pri" data-acc="sig">${i === total - 1 ? 'Terminar' : 'Siguiente'} ${icono.sig}</button>
+      </div>
+    </div>`;
+
+    const setBuf = (b) => {
+      buffer = b;
+      if (b === '' ) delete st.vals[it.k]; else { const n = parseFloat(b); if (!isNaN(n)) st.vals[it.k] = n; }
+      marcarCambio(st); guardar();
+      pantallaConteo(a, i);
+    };
+    $app.querySelectorAll('[data-k]').forEach((b) => b.addEventListener('click', () => tecla(b.dataset.k)));
+    function tecla(k) {
+      if (k === '⌫') return setBuf(buffer.slice(0, -1));
+      if (k === ',' || k === '.') { if (buffer.includes('.')) return; return setBuf((buffer === '' ? '0' : buffer) + '.'); }
+      if (buffer.replace('.', '').length >= 6) return;
+      if (buffer.includes('.') && buffer.split('.')[1].length >= 3) return;
+      setBuf(buffer === '0' ? k : buffer + k);
+    }
+    $app.querySelectorAll('[data-paso]').forEach((b) => b.addEventListener('click', () => {
+      const n = buffer === '' ? 0 : parseFloat(buffer) || 0;
+      const r = Math.max(0, Math.round((n + Number(b.dataset.paso)) * 1000) / 1000);
+      setBuf(String(r));
+    }));
+    const siguiente = () => {
+      if (buffer.endsWith('.')) setBuf(buffer.slice(0, -1));
+      bufferKey = null;
+      ir(i === total - 1 ? `#/area/${a.id}/resumen` : `#/area/${a.id}/${i + 1}`);
+    };
+    $app.querySelector('[data-acc="sig"]').addEventListener('click', siguiente);
+    $app.querySelector('[data-acc="cero"]').addEventListener('click', () => { setBuf('0'); siguiente(); });
+    $app.querySelector('[data-acc="ant"]').addEventListener('click', () => { bufferKey = null; ir(`#/area/${a.id}/${i - 1}`); });
+    teclaFisica = (ev) => {
+      if ($dlg.open) return;
+      if (/^[0-9]$/.test(ev.key) || ev.key === ',' || ev.key === '.') { tecla(ev.key === '.' ? ',' : ev.key); ev.preventDefault(); }
+      else if (ev.key === 'Backspace') { tecla('⌫'); ev.preventDefault(); }
+      else if (ev.key === 'Enter') { siguiente(); ev.preventDefault(); }
+      else if (ev.key === '+' ) { $app.querySelector('[data-paso="1"]').click(); }
+      else if (ev.key === '-') { $app.querySelector('[data-paso="-1"]').click(); }
+    };
+  }
+  let teclaFisica = null;
+  document.addEventListener('keydown', (ev) => {
+    if (teclaFisica && /^#\/area\/[^/]+(\/\d+)?$/.test(location.hash) && !ev.ctrlKey && !ev.metaKey && !ev.altKey) teclaFisica(ev);
+  });
+
+  function marcarCambio(st) {
+    if (st.envio && st.envio.estado === 'ok') st.envio.cambiosDespues = true;
+    if (st.envio && st.envio.estado === 'cola') {
+      // todavía no salió: se reemplaza el envío en cola por uno nuevo al volver a enviar
+      st.envio.cambiosDespues = true;
+    }
+  }
+
+  // ---------- Resumen ----------
+  function pantallaResumen(a) {
+    teclaFisica = null;
+    const st = estado.areas[a.id];
+    const r = resumenArea(a);
+    const filas = a.items.map((it, i) => ({ it, i, p: prod(it.p), v: st.vals[it.k] }));
+    const rev = filas.filter((f) => f.v !== undefined && esRaro(a.id, f.it.k, f.v));
+    const falta = filas.filter((f) => f.v === undefined);
+    const ok = filas.filter((f) => f.v !== undefined && !esRaro(a.id, f.it.k, f.v));
+    const enviado = st.envio && !st.envio.cambiosDespues && (st.envio.estado === 'ok' || st.envio.estado === 'cola');
+    const sub = (f) => f.it.s ? `<small>${esc(f.it.s)}</small>` : '';
+    $app.innerHTML = `
+    <div class="pantalla">
+      <div class="cab">
+        <a class="volver" href="#/area/${esc(a.id)}/0" aria-label="Volver al conteo">${icono.atras}</a>
+        <div class="centro"><h1>Revisá antes de enviar</h1><p class="sub">${esc(a.n)} · ${r.contados} de ${r.total} contados</p></div>
+      </div>
+      <div class="contadores">
+        <div class="contador ok"><b>${ok.length}</b><span>Sin problemas</span></div>
+        <div class="contador ${rev.length ? 'rev' : ''}"><b>${rev.length}</b><span>Para revisar</span></div>
+        <div class="contador ${falta.length ? 'falta' : ''}"><b>${falta.length}</b><span>Sin contar</span></div>
+      </div>
+      ${enviado ? `<div class="enviado-ok">${icono.ok}${st.envio.estado === 'ok' ? 'Enviado a la planilla' : 'Guardado: se envía solo cuando haya señal'} · ${esc(new Date(st.envio.en).toLocaleString('es-AR', { dateStyle: 'short', timeStyle: 'short' }))}</div>` : ''}
+      ${rev.length ? `<section class="seccion rev"><h2>Para revisar</h2><div class="lista">
+        ${rev.map((f) => `<div class="item rev"><span class="n">${esc(f.p.n)}<small>Cargaste ${fmt(f.v)} ${esc(unidadPlural(f.p.u, f.v))} · la semana pasada había ${fmt(valorAnt(a.id, f.it.k) ?? 0)} ${esc(unidadPlural(f.p.u, valorAnt(a.id, f.it.k) ?? 0))}</small></span>
+          <a class="mini borde" style="display:inline-flex;align-items:center" href="#/area/${esc(a.id)}/${f.i}">Corregir</a></div>`).join('')}
+      </div></section>` : ''}
+      ${falta.length ? `<section class="seccion"><h2>Sin contar</h2><div class="lista">
+        ${falta.map((f) => `<div class="item"><span class="n">${esc(f.p.n)}${sub(f)}</span>
+          <button class="mini borde" data-cero="${esc(f.it.k)}">No hay (0)</button>
+          <a class="mini" style="display:inline-flex;align-items:center" href="#/area/${esc(a.id)}/${f.i}">Contar</a></div>`).join('')}
+      </div></section>` : ''}
+      <section class="seccion"><h2>Contados (${r.contados})</h2><div class="lista">
+        ${filas.filter((f) => f.v !== undefined).map((f) => `<a class="item" href="#/area/${esc(a.id)}/${f.i}"><span class="n">${esc(f.p.n)}${sub(f)}</span>
+          <span class="q">${fmt(f.v)}</span><span class="u">${esc(f.p.u)}</span></a>`).join('') || '<p class="item sub">Todavía no contaste nada.</p>'}
+      </div></section>
+      <button class="btn btn-pri enviar" data-acc="enviar" ${r.contados === 0 || enviado ? 'disabled' : ''}>${icono.ok} ${enviado ? 'Ya enviado' : st.envio ? 'Enviar de nuevo' : 'Enviar conteo'}</button>
+      ${!enviado && falta.length && r.contados ? `<p class="nota-envio">Los ${falta.length} sin contar se envían como “no contado” (no como 0).</p>` : ''}
+    </div>`;
+    $app.querySelectorAll('[data-cero]').forEach((b) => b.addEventListener('click', () => {
+      st.vals[b.dataset.cero] = 0; marcarCambio(st); guardar(); pantallaResumen(a);
+    }));
+    $app.querySelector('[data-acc="enviar"]').addEventListener('click', () => enviarArea(a));
+  }
+
+  // ---------- Envío ----------
+  function armarEnvio(a) {
+    const st = estado.areas[a.id];
+    return {
+      tipo: 'conteo', envio_id: uuid(), semana: estado.semana, area_id: a.id, area: a.n,
+      responsable: estado.responsable, enviado_en: new Date().toISOString(), catalogo_version: CAT.version,
+      items: a.items.map((it, idx) => ({
+        producto_id: it.p, nombre: prod(it.p).n, subzona: it.s || '', orden: idx + 1,
+        unidad: prod(it.p).u, cantidad: st.vals[it.k] === undefined ? null : st.vals[it.k]
+      }))
+    };
+  }
+  function enviarArea(a) {
+    const st = estado.areas[a.id];
+    const envio = armarEnvio(a);
+    // si había uno en cola de esta área, se reemplaza
+    estado.cola = estado.cola.filter((e) => e.area_id !== a.id || e.semana !== estado.semana);
+    estado.cola.push(envio);
+    st.envio = { id: envio.envio_id, estado: 'cola', en: envio.enviado_en, cambiosDespues: false };
+    guardar();
+    procesarCola(true).then(() => render());
+    render();
+  }
+  async function postear(envio, url) {
+    const resp = await fetch(url, { method: 'POST', body: JSON.stringify(envio), headers: { 'Content-Type': 'text/plain;charset=utf-8' }, redirect: 'follow' });
+    if (!resp.ok) throw new Error('HTTP ' + resp.status);
+    const data = await resp.json();
+    if (!data.ok) throw new Error(data.error || 'error del servidor');
+    return data;
+  }
+  let procesando = false;
+  async function procesarCola(avisar) {
+    const url = urlScript();
+    if (procesando || !estado.cola.length) return;
+    if (!url) { if (avisar) toast('Guardado en la tablet. Falta configurar la planilla para enviar.'); return; }
+    if (!navigator.onLine) { if (avisar) toast('Sin conexión: se envía solo cuando vuelva la señal.'); return; }
+    procesando = true;
+    let enviados = 0, fallo = null;
+    for (const envio of [...estado.cola]) {
+      try {
+        await postear(envio, url);
+        estado.cola = estado.cola.filter((e) => e.envio_id !== envio.envio_id);
+        const st = estado.areas[envio.area_id];
+        if (st && st.envio && st.envio.id === envio.envio_id) { st.envio.estado = 'ok'; st.envio.en = new Date().toISOString(); }
+        enviados++;
+        guardar();
+      } catch (e) { fallo = e; break; }
+    }
+    procesando = false;
+    if (avisar || enviados) toast(fallo ? `No se pudo enviar (${fallo.message}). Queda en cola.` : `Enviado a la planilla ✓`);
+    render();
+  }
+  async function traerAnterior() {
+    const url = urlScript();
+    if (!url || !navigator.onLine) return;
+    try {
+      const resp = await fetch(`${url}?accion=anterior&antes=${encodeURIComponent(estado.semana)}`);
+      const data = await resp.json();
+      if (!data.ok || !data.semana) return;
+      // el servidor guarda por producto+subzona; se mapea a los items del área
+      const nuevo = {};
+      CAT.areas.forEach((a) => {
+        const vals = (data.areas || {})[a.id];
+        if (!vals) return;
+        nuevo[a.id] = {};
+        a.items.forEach((it) => { const v = vals[`${it.p}|${it.s || ''}`]; if (v !== undefined && v !== null && v !== '') nuevo[a.id][it.k] = Number(v); });
+      });
+      if (Object.keys(nuevo).length) {
+        Object.assign(anterior.vals, nuevo); anterior.semana = data.semana; anterior.origen = 'servidor'; guardarAnterior();
+      }
+    } catch (e) { /* sin red o sin backend: se usa lo que había */ }
+  }
+
+  // ---------- arranque ----------
+  window.addEventListener('hashchange', render);
+  window.addEventListener('online', () => { procesarCola(); traerAnterior(); });
+  window.addEventListener('offline', () => { if (!location.hash.includes('/area/')) render(); });
+
+  async function iniciar() {
+    try {
+      const resp = await fetch('catalogo.json');
+      CAT = await resp.json();
+    } catch (e) {
+      $app.innerHTML = '<div class="pantalla"><h1 class="titulo-display">No se pudo cargar el catálogo</h1><p class="sub">Abrí la app una vez con internet para que quede guardada.</p></div>';
+      return;
+    }
+    cargarEstado();
+    render();
+    procesarCola();
+    traerAnterior();
+    if ('serviceWorker' in navigator && location.protocol !== 'file:') {
+      navigator.serviceWorker.register('sw.js').catch(() => {});
+    }
+  }
+  // para los tests
+  window.__stock = { lunesDe, esRaro: (...a) => esRaro(...a), get estado() { return estado; }, get catalogo() { return CAT; } };
+  iniciar();
+})();
