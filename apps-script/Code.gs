@@ -5,12 +5,14 @@
  *   - Ejecutar como: yo   - Quién tiene acceso: cualquier persona
  * Copiar la URL que termina en /exec y pegarla en la app (Inicio > Configuración).
  */
+// ID de la planilla (el código largo de su URL). Vacío = la planilla a la que está pegado el script.
+const PLANILLA_ID = '';
 const HOJA = 'conteos';
 const COLUMNAS = ['recibido', 'envio_id', 'semana', 'area_id', 'area', 'responsable', 'enviado_en',
   'orden', 'producto_id', 'nombre', 'subzona', 'cantidad', 'unidad', 'contado', 'catalogo_version'];
 
 function hoja_() {
-  const ss = SpreadsheetApp.getActive();
+  const ss = PLANILLA_ID ? SpreadsheetApp.openById(PLANILLA_ID) : SpreadsheetApp.getActive();
   let sh = ss.getSheetByName(HOJA);
   if (!sh) {
     sh = ss.insertSheet(HOJA);
@@ -42,7 +44,8 @@ function doPost(e) {
     const ahora = new Date();
     const filas = d.items.map(function (it) {
       const contado = it.cantidad !== null && it.cantidad !== undefined;
-      return [ahora, d.envio_id, d.semana, d.area_id, d.area, d.responsable, d.enviado_en,
+      return [ahora, d.envio_id, "'" + d.semana, // como texto, para que no se corra de día por zona horaria
+        d.area_id, d.area, d.responsable, d.enviado_en,
         it.orden, it.producto_id, it.nombre, it.subzona || '', contado ? Number(it.cantidad) : '', it.unidad,
         contado ? 'SI' : 'NO', d.catalogo_version || ''];
     });
