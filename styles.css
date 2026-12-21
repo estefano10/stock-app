@@ -7,6 +7,9 @@
 }
 * { box-sizing: border-box; }
 html, body { margin: 0; background: var(--fondo); color: var(--tinta); }
+/* Sin zoom por doble tap (molesta al tocar rápido + / − o el teclado); el pellizco sigue andando */
+html { touch-action: manipulation; }
+button, a { touch-action: manipulation; }
 body { font-family: Inter, system-ui, sans-serif; -webkit-tap-highlight-color: transparent; }
 button, input { font-family: inherit; font-size: inherit; color: inherit; }
 button { cursor: pointer; border: 0; background: none; }
