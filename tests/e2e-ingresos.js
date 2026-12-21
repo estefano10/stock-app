@@ -89,7 +89,8 @@ const { crear } = require('./mock-apps-script');
   assert.equal(filas.length, 3);
   const de = (id) => filas.find((r) => r[5] === id);
   assert.equal(de('CAR-001')[8], 100); assert.equal(de('FIA-001')[8], 2.5); assert.equal(de('CAR-001')[3], 'Frigorífico Sur');
-  assert.equal(de('CAR-011')[8], 7);  // Nalga: pedido 7 kg, se cuenta en kg
+  // Nalga: se pide en kg y se cuenta en kg -> viene con lo pedido
+  assert.equal(de('CAR-011')[8], await page.evaluate(() => window.__stock.estado.pedido.items.find((i) => i.producto_id === 'CAR-011').cantidad));
   // el formulario queda limpio para el próximo
   assert.equal(await page.locator('.fila-ingreso').count(), 0);
   assert.equal(await page.inputValue('[data-campo=proveedor]'), '');
@@ -124,7 +125,8 @@ const { crear } = require('./mock-apps-script');
   await page.waitForSelector('.fila-cons[data-id="CAR-001"]');
   const fila = async (id) => (await page.locator(`.fila-cons[data-id="${id}"]`).innerText()).replace(/\s+/g, ' ');
   assert.match(await fila('CAR-001'), /30 \+90 20 100/);   // 30 + 90 − 20
-  assert.match(await fila('CAR-011'), /5 \+7 0 12/);
+  const nalga = de('CAR-011')[8];
+  assert.match(await fila('CAR-011'), new RegExp(`5 \\+${String(nalga).replace('.', ',')} 0 ${String(5 + nalga).replace('.', ',')}`));
   assert.match(await fila('CAR-002'), /1 — 5 -4/);
   assert.ok(await page.locator('.fila-cons.rev[data-id="CAR-002"]').count() === 1, 'negativo marcado para revisar');
   assert.equal(await page.locator('.fila-cons[data-id="FIA-001"]').count(), 0, 'sin conteo anterior: sin dato');

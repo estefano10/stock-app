@@ -1,8 +1,8 @@
 /**
- * Backend de la app de stock (Fases 1 a 3).
+ * Backend de la app de stock (Fases 1 a 4).
  * Hojas: "conteos" (lo que mandan las tablets), "parametros" (mínimo, máximo y presentación de compra,
  * editables por el encargado), "pedidos" (cada pedido que se descarga o comparte) e "ingresos"
- * (mercadería recibida, para calcular el consumo real).
+ * (mercadería recibida, para calcular el consumo real) y "temporadas" (factores de temporada, editables).
  * Publicar: Implementar > Nueva implementación > Aplicación web
  *   - Ejecutar como: yo   - Quién tiene acceso: cualquier persona
  * Copiar la URL que termina en /exec y pegarla en la app (Inicio > Configuración).
@@ -85,7 +85,8 @@ function doGet(e) {
   if (p.accion === 'stock') return json_(stock_(p.semana));
   if (p.accion === 'parametros') return json_(parametros_());
   if (p.accion === 'consumo') return json_(consumo_(p.semana));
-  if (p.accion !== 'anterior') return json_({ ok: true, app: 'stock', version: 3 });
+  if (p.accion === 'pronostico') return json_(pronostico_());
+  if (p.accion !== 'anterior') return json_({ ok: true, app: 'stock', version: 4 });
   const antes = p.antes || '9999-12-31';
   const sh = hoja_();
   const n = sh.getLastRow();
@@ -244,12 +245,8 @@ function stockSemana_(datos, semana) {
  * Un ingreso cuenta si su fecha es posterior al conteo anterior y no posterior al conteo actual.
  */
 function consumo_(semana) {
-  const sh = hoja_();
-  const n = sh.getLastRow();
-  const datos = n > 1 ? sh.getRange(2, 1, n - 1, COLUMNAS.length).getValues() : [];
-  const semanas = [];
-  datos.forEach(function (r) { const s = semanaTxt_(r[2]); if (semanas.indexOf(s) < 0) semanas.push(s); });
-  semanas.sort();
+  const datos = datosConteos_();
+  const semanas = semanasDe_(datos);
   if (!semanas.length) return { ok: true, semana: null, anterior: null, semanas: [], filas: {} };
   const w = FECHA_RE.test(semana || '') && semanas.indexOf(semana) >= 0 ? semana : semanas[semanas.length - 1];
   const i = semanas.indexOf(w);
@@ -258,18 +255,88 @@ function consumo_(semana) {
   if (i === 0) return res;
   const ant = stockSemana_(datos, semanas[i - 1]);
   res.anterior = semanas[i - 1]; res.desde = ant.fecha; res.areas_anterior = ant.areas;
-  const ing = {};
-  const shi = libro_().getSheetByName('ingresos');
-  if (shi && shi.getLastRow() > 1) {
-    shi.getRange(2, 1, shi.getLastRow() - 1, INGRESO_COLS.length).getValues().forEach(function (r) {
-      const f = fechaTxt_(r[2]);
-      if (f > ant.fecha && f <= act.fecha) ing[r[5]] = Math.round(((ing[r[5]] || 0) + Number(r[8])) * 1000) / 1000;
-    });
-  }
+  const ing = ingresosEntre_(filasIngresos_(), ant.fecha, act.fecha);
   const ids = {};
   [ant.stock, act.stock, ing].forEach(function (o) { Object.keys(o).forEach(function (k) { ids[k] = true; }); });
   Object.keys(ids).forEach(function (id) {
     res.filas[id] = { ant: id in ant.stock ? ant.stock[id] : null, ing: ing[id] || 0, act: id in act.stock ? act.stock[id] : null };
   });
   return res;
+}
+function datosConteos_() {
+  const sh = hoja_();
+  const n = sh.getLastRow();
+  return n > 1 ? sh.getRange(2, 1, n - 1, COLUMNAS.length).getValues() : [];
+}
+function semanasDe_(datos) {
+  const semanas = [];
+  datos.forEach(function (r) { const s = semanaTxt_(r[2]); if (semanas.indexOf(s) < 0) semanas.push(s); });
+  return semanas.sort();
+}
+function filasIngresos_() {
+  const shi = libro_().getSheetByName('ingresos');
+  return shi && shi.getLastRow() > 1 ? shi.getRange(2, 1, shi.getLastRow() - 1, INGRESO_COLS.length).getValues() : [];
+}
+/** Ingresos por producto con fecha posterior a "desde" y no posterior a "hasta". */
+function ingresosEntre_(filas, desde, hasta) {
+  const ing = {};
+  filas.forEach(function (r) {
+    const f = fechaTxt_(r[2]);
+    if (f > desde && f <= hasta) ing[r[5]] = Math.round(((ing[r[5]] || 0) + Number(r[8])) * 1000) / 1000;
+  });
+  return ing;
+}
+
+// ---------------- Fase 4: pronóstico estacional ----------------
+const TEMP_COLS = ['desde', 'hasta', 'nombre', 'factor', 'notas'];
+// Valores iniciales: factores del plan, a validar con el negocio. Se editan en la hoja "temporadas".
+const TEMPORADAS_INICIALES = [
+  ['2026-12-26', '2026-12-31', 'Fiestas de fin de año', 2, 'a validar'],
+  ['2027-01-01', '2027-02-28', 'Temporada de verano', 2.5, 'a validar'],
+  ['2027-03-24', '2027-03-28', 'Semana Santa', 2, 'a validar'],
+  ['2027-04-02', '2027-04-04', 'Fin de semana largo (Malvinas)', 1.4, 'a validar'],
+  ['2027-06-19', '2027-06-21', 'Fin de semana largo (Güemes y Belgrano)', 1.4, 'a validar'],
+  ['2027-07-09', '2027-07-11', 'Fin de semana largo (Independencia)', 1.4, 'a validar'],
+  ['2027-07-10', '2027-07-25', 'Vacaciones de invierno Córdoba', 1.6, 'a validar'],
+  ['2027-08-14', '2027-08-16', 'Fin de semana largo (San Martín)', 1.4, 'a validar'],
+  ['2027-10-09', '2027-10-11', 'Fin de semana largo (Diversidad Cultural)', 1.4, 'a validar'],
+  ['2027-12-26', '2027-12-31', 'Fiestas de fin de año', 2, 'a validar']
+];
+function temporadas_() {
+  let sh = libro_().getSheetByName('temporadas');
+  if (!sh) {
+    const lock = LockService.getScriptLock();
+    lock.waitLock(20000);
+    try {
+      sh = libro_().getSheetByName('temporadas');
+      if (!sh) {
+        sh = hojaCon_('temporadas', TEMP_COLS);
+        sh.getRange(2, 1, TEMPORADAS_INICIALES.length, TEMP_COLS.length).setValues(TEMPORADAS_INICIALES.map(function (t) { return ["'" + t[0], "'" + t[1], t[2], t[3], t[4]]; }));
+      }
+    } finally { lock.releaseLock(); }
+  }
+  if (sh.getLastRow() < 2) return [];
+  return sh.getRange(2, 1, sh.getLastRow() - 1, TEMP_COLS.length).getValues()
+    .map(function (r) { return { desde: fechaTxt_(r[0]), hasta: fechaTxt_(r[1]), nombre: String(r[2] || ''), factor: Number(r[3]) }; })
+    .filter(function (t) { return FECHA_RE.test(t.desde) && FECHA_RE.test(t.hasta) && t.factor > 0; });
+}
+/** GET ?accion=pronostico: consumo de las últimas 8 semanas (por par de conteos) y el calendario de temporadas. */
+function pronostico_() {
+  const datos = datosConteos_();
+  const semanas = semanasDe_(datos).slice(-9);
+  const ingresos = filasIngresos_();
+  const stocks = semanas.map(function (w) { return stockSemana_(datos, w); });
+  const historial = [];
+  for (let i = 1; i < semanas.length; i++) {
+    const ant = stocks[i - 1], act = stocks[i];
+    const ing = ingresosEntre_(ingresos, ant.fecha, act.fecha);
+    const cons = {};
+    Object.keys(act.stock).forEach(function (id) {
+      if (!(id in ant.stock)) return;
+      cons[id] = Math.round((ant.stock[id] + (ing[id] || 0) - act.stock[id]) * 1000) / 1000;
+    });
+    historial.push({ semana: semanas[i], anterior: semanas[i - 1], desde: ant.fecha, hasta: act.fecha, cons: cons });
+  }
+  const ultimo = stocks.length ? stocks[stocks.length - 1] : null;
+  return { ok: true, historial: historial, temporadas: temporadas_(), ultima_semana: semanas[semanas.length - 1] || null, stock_ultimo: ultimo ? ultimo.stock : {} };
 }

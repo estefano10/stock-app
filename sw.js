@@ -1,6 +1,6 @@
 // Service worker: deja la app andando sin conexión.
-const VERSION = 'stock-v7';
-const APP = ['./', 'index.html', 'styles.css', 'app.js', 'config.js', 'catalogo.json', 'manifest.webmanifest',
+const VERSION = 'stock-v8';
+const APP = ['./', 'index.html', 'styles.css', 'app.js', 'pronostico.js', 'config.js', 'catalogo.json', 'manifest.webmanifest',
   'icons/icon-192.png', 'icons/icon-512.png'];
 
 self.addEventListener('install', (e) => {

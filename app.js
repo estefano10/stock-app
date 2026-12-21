@@ -1,4 +1,4 @@
-/* Stock semanal: conteo offline, pedido, ingresos y consumo (Fases 1 a 3). Sin dependencias. */
+/* Stock semanal: conteo offline, pedido, ingresos, consumo y pronóstico (Fases 1 a 4). Sin dependencias. */
 (function () {
   'use strict';
 
@@ -9,6 +9,7 @@
   const CLAVE_DISP = 'stock.dispositivo.v1';
   const CLAVE_ING = 'stock.ingresos.v1';     // historial de ingresos y el que se está cargando
   const CLAVE_CONS = 'stock.consumo.v1';     // último consumo traído de la planilla
+  const CLAVE_PRON = 'stock.pronostico.v1';  // historial de consumo + temporadas (Fase 4)
   const $app = document.getElementById('app');
   const $dlg = document.getElementById('dlg');
   const $toast = document.getElementById('toast');
@@ -465,13 +466,28 @@
   function leerSrv() { try { return JSON.parse(localStorage.getItem(CLAVE_SRV)) || {}; } catch (e) { return {}; } }
   function guardarSrv(x) { localStorage.setItem(CLAVE_SRV, JSON.stringify(x)); }
 
+  // ---------- Pronóstico (Fase 4) ----------
+  function leerPron() { try { return JSON.parse(localStorage.getItem(CLAVE_PRON)) || { historial: [], temporadas: [] }; } catch (e) { return { historial: [], temporadas: [] }; } }
+  async function traerPronostico() {
+    const url = urlScript();
+    if (!url || !navigator.onLine) return false;
+    try {
+      const r = await fetch(`${url}?accion=pronostico`).then((x) => x.json());
+      if (!r.ok || !Array.isArray(r.historial)) return false;   // script viejo: sin pronóstico
+      localStorage.setItem(CLAVE_PRON, JSON.stringify({ historial: r.historial, temporadas: r.temporadas || [], stock: r.stock_ultimo || {}, en: new Date().toISOString() }));
+      return true;
+    } catch (e) { return false; }
+  }
+  const factorTxt = (f) => '×' + String(f).replace('.', ',');
+
   async function traerPedidoServidor() {
     const url = urlScript();
     if (!url || !navigator.onLine) return { ok: false, motivo: url ? 'sin conexión' : 'planilla sin configurar' };
     try {
       const [st, pa] = await Promise.all([
         fetch(`${url}?accion=stock&semana=${encodeURIComponent(estado.semana)}`).then((r) => r.json()),
-        fetch(`${url}?accion=parametros`).then((r) => r.json())
+        fetch(`${url}?accion=parametros`).then((r) => r.json()),
+        traerPronostico()
       ]);
       if (!st.ok || !pa.ok) throw new Error(st.error || pa.error || 'error');
       const srv = { semana: estado.semana, stock: st.stock || {}, areas: st.areas || {}, parametros: pa.parametros || {}, en: new Date().toISOString() };
@@ -514,6 +530,14 @@
     const soloTablet = CAT.areas.filter((a) => areasOk[a.id] === 'tablet');
     const filas = [];
     const ids = Object.keys(CAT.productos);
+    // pronóstico para los próximos 7 días
+    const pron = leerPron();
+    const hoyTxt = iso(new Date());
+    const prevs = Pronostico.pronosticar(pron.historial, pron.temporadas, hoyTxt);
+    const finTxt = Pronostico.sumarDias(hoyTxt, Pronostico.DIAS_COBERTURA - 1);
+    const factorProx = Pronostico.factorPeriodo(hoyTxt, finTxt, pron.temporadas);
+    const tempsProx = Pronostico.temporadasEn(hoyTxt, finTxt, pron.temporadas);
+    const semHist = pron.historial.length;
     ids.forEach((id) => {
       const p = CAT.productos[id];
       const pr = param[id] || {};
@@ -521,12 +545,13 @@
       const mn = pr.mn ?? p.mn ?? mx;
       const pc = pr.pc || p.pc || '';
       const s = stock[id];
-      let sugerido = null, motivo = '';
-      if (mx != null && s !== undefined && s <= (mn ?? mx)) { sugerido = Math.ceil((mx - s) * 10) / 10; motivo = 'sugerido'; }
-      else if (s === 0 && mx == null) motivo = 'en 0';
+      const pv = prevs[id];
+      let sugerido = Pronostico.sugerir({ s, mn, mx, prev: pv }), motivo = '';
+      if (sugerido > 0) motivo = 'sugerido';
+      else if (s === 0 && mx == null && !pv) motivo = 'en 0';
       const manual = ped.qty[id] !== undefined || ped.sel[id] !== undefined || ped.extra.includes(id);
       if (!(sugerido > 0) && motivo !== 'en 0' && !manual) return;
-      filas.push({ id, p, s, mx, sugerido, motivo, uc: ped.uc[id] ?? (pc || p.u) });
+      filas.push({ id, p, s, mx, pv, sugerido, motivo, uc: ped.uc[id] ?? (pc || p.u) });
     });
     const cats = [...new Set(filas.map((f) => f.p.c))];
     // lo que tocó el encargado manda; si no tocó nada, vale lo sugerido
@@ -544,12 +569,17 @@
       </div>
       ${faltan.length ? `<div class="aviso" role="status">${icono.alerta}<span>Faltan ${faltan.length} de ${CAT.areas.length} áreas: ${esc(faltan.map((a) => a.n).join(', '))}. El stock puede estar incompleto.</span></div>` : ''}
       ${soloTablet.length ? `<p class="sub">Sin enviar, tomado de esta tablet: ${esc(soloTablet.map((a) => a.n).join(', '))}.</p>` : ''}
+      <div class="pronostico-info">
+        <p><b>${semHist ? `Pronóstico con ${semHist} semana${semHist === 1 ? '' : 's'} de consumo` : 'Todavía sin historial de consumo'}</b>
+        ${semHist >= Pronostico.SEMANAS_MAX ? 'El pedido sale del consumo previsto más un 25% de margen.' : semHist ? `El pedido combina el consumo previsto (${Math.round(Math.min(semHist, 4) / 4 * 100)}%) con el mínimo y máximo de la planilla; con 4 semanas pasa a usar solo el consumo.` : 'Se usa el mínimo y máximo de la planilla. Con cada conteo semanal el pronóstico se va afinando.'}</p>
+        ${factorProx !== 1 ? `<p class="temporada">${icono.alerta}<span>Próximos 7 días: ${esc(tempsProx.map((t) => `${t.nombre} (${factorTxt(t.factor)})`).join(', '))}. Consumo previsto ${factorTxt(factorProx)} sobre lo normal.</span></p>` : ''}
+      </div>
       <p class="sub">${actualizado ? `Stock de la planilla, actualizado ${esc(new Date(actualizado).toLocaleTimeString('es-AR', { hour: '2-digit', minute: '2-digit', hour12: false }))} h.` : 'Sin datos de la planilla: se usa lo contado en esta tablet.'} Lo sugerido es orientativo: ajustá las cantidades.</p>
       ${cats.length ? cats.map((c) => `<section class="seccion"><h2>${esc(c)}</h2><div class="lista">
         ${filas.filter((f) => f.p.c === c).map((f) => `
           <div class="fila-pedido ${sel(f) ? '' : 'apagada'}" data-id="${esc(f.id)}">
             <label class="check"><input type="checkbox" data-sel ${sel(f) ? 'checked' : ''} aria-label="Incluir ${esc(f.p.n)}"></label>
-            <span class="n">${esc(f.p.n)}<small>${f.s === undefined ? 'sin contar' : `stock ${fmt(f.s)} ${esc(f.p.u)}`}${f.mx != null ? ` · máx ${fmt(f.mx)}` : ''}${f.motivo === 'en 0' ? ' · en 0, sin máximo' : ''}</small></span>
+            <span class="n">${esc(f.p.n)}<small>${f.s === undefined ? 'sin contar' : `stock ${fmt(f.s)} ${esc(f.p.u)}`}${f.pv ? ` · consumo previsto ${fmt(Math.round(f.pv.previsto * 10) / 10)}/sem` : ''}${f.mx != null ? ` · máx ${fmt(f.mx)}` : ''}${f.motivo === 'en 0' ? ' · en 0, sin máximo' : ''}</small></span>
             <input class="cant" data-qty inputmode="decimal" aria-label="Cantidad a pedir de ${esc(f.p.n)}" value="${qty(f) !== undefined ? esc(String(qty(f)).replace('.', ',')) : ''}" placeholder="0">
             <input class="uc" data-uc aria-label="Unidad de compra de ${esc(f.p.n)}" value="${esc(f.uc)}" placeholder="unidad">
           </div>`).join('')}
@@ -866,6 +896,7 @@
           <div class="${revisar.length ? 'rev' : ''}"><b>${revisar.length}</b><span>para revisar</span></div>
           <div><b>${sinDato}</b><span>sin dato</span></div>
         </div>
+        ${seccionAlertas()}
         <p class="sub">Consumo = stock anterior + ingresos − stock actual. Si da negativo, seguro falta cargar un ingreso o hay un error de conteo.</p>
         ${revisar.length || soloRev ? `<label class="filtro"><input type="checkbox" data-acc="solo-revisar" ${soloRev ? 'checked' : ''}> Ver solo los que hay que revisar</label>` : ''}
         ${cats.length ? cats.map((c) => `<section class="seccion"><h2>${esc(c)}</h2><div class="lista">
@@ -899,11 +930,26 @@
     });
     if (!pantallaConsumo.cargado) {
       pantallaConsumo.cargado = true;
-      traerConsumo(null).then((r) => {
+      Promise.all([traerConsumo(null), traerPronostico()]).then(([r]) => {
         if (!r.ok && !leerCons()) toast(`No se pudo cargar: ${r.motivo}`);
         if (location.hash.startsWith('#/consumo')) pantallaConsumo();
       });
     }
+  }
+  function seccionAlertas() {
+    const pron = leerPron();
+    const n = pron.historial.length;
+    if (n < 3) return `<p class="sub alertas-nota">Las alertas de tendencia y de productos sin movimiento aparecen con 3 semanas de consumo (hay ${n}).</p>`;
+    const al = Pronostico.alertas(pron.historial, pron.temporadas, pron.stock);
+    const nom = (id) => CAT.productos[id] ? CAT.productos[id].n : id;
+    const u = (id) => CAT.productos[id] ? unidadPlural(CAT.productos[id].u, 2) : '';
+    const filas = [
+      ...al.sube.slice(0, 8).map((x) => `<div class="alerta sube"><span class="ic" aria-hidden="true">↑</span><span><b>${esc(nom(x.id))}</b> la última semana se consumió ${x.cambio}% más que su promedio</span></div>`),
+      ...al.baja.slice(0, 8).map((x) => `<div class="alerta baja"><span class="ic" aria-hidden="true">↓</span><span><b>${esc(nom(x.id))}</b> la última semana se consumió ${Math.abs(x.cambio)}% menos que su promedio</span></div>`),
+      ...al.sinMovimiento.slice(0, 12).map((x) => `<div class="alerta quieto"><span class="ic" aria-hidden="true">•</span><span><b>${esc(nom(x.id))}</b> sin consumo hace ${x.semanas} semanas y hay ${fmt(x.stock)} ${esc(u(x.id))}</span></div>`)
+    ];
+    return `<section class="seccion"><h2>Alertas</h2>
+      ${filas.length ? `<div class="lista alertas">${filas.join('')}</div><p class="sub">Se compara la última semana con las anteriores, descontando el efecto de la temporada (en verano se espera que todo suba).</p>` : '<p class="tarjeta sub">Sin cambios fuertes de consumo ni productos quietos.</p>'}</section>`;
   }
   function descargarConsumo(d, filas) {
     const cel = (v) => `"${String(v ?? '').replace(/"/g, '""')}"`;

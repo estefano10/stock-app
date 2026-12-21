@@ -72,3 +72,19 @@ Antes: enviá el conteo de al menos un área (ej. Cámara negativa) desde la tab
 - [ ] Si faltan áreas en alguna de las dos semanas, avisa arriba.
 - [ ] Las flechas cambian de semana. "Descargar Excel" baja `consumo-AAAA-MM-DD.csv`.
 - [ ] Regla de fechas: un ingreso cuenta para la semana si llegó **después** del conteo anterior y **hasta el día** del conteo actual (inclusive).
+
+## Pronóstico por temporada (Fase 4)
+Cómo funciona: el consumo de cada semana se divide por el factor de temporada de esa semana, se promedian las últimas 4 (la más nueva pesa más) y se multiplica por el factor de los próximos 7 días. El pedido es eso + 25% de margen − stock. Con menos de 4 semanas de datos se mezcla con el mín/máx (1 semana = 25% pronóstico, 2 = 50%, 3 = 75%).
+
+**Planilla:**
+- [ ] Al abrir el pedido aparece la hoja **temporadas** con el calendario 2027 (verano ×2,5, Semana Santa ×2, vacaciones de invierno de Córdoba ×1,6, fines de semana largos ×1,4, fiestas ×2). Son valores para validar con el negocio: se pueden cambiar, borrar o agregar filas (desde, hasta, nombre, factor).
+
+**Pedido** (hoy, con una sola semana contada):
+- [ ] Arriba dice "Todavía sin historial de consumo" y que se usa el mínimo y máximo.
+- [ ] Del 21/12 en adelante avisa "Próximos 7 días: Fiestas de fin de año (×2)".
+- [ ] Con 2 semanas contadas, dice "Pronóstico con 1 semana de consumo" y cada producto muestra "consumo previsto X/sem".
+- [ ] Cambiar un factor en la hoja temporadas y tocar Actualizar cambia los previstos.
+
+**Consumo:**
+- [ ] Con menos de 3 semanas de consumo dice cuándo aparecen las alertas.
+- [ ] Con 3 o más: lista los productos que subieron o bajaron fuerte (sin contar la temporada) y los que no se mueven hace semanas teniendo stock.

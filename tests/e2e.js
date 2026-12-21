@@ -6,7 +6,8 @@ const assert = require('assert');
   const page = await ctx.newPage();
   const errores = [];
   page.on('pageerror', (e) => errores.push(e.message));
-  page.on('console', (m) => { if (m.type() === 'error') errores.push(m.text()); });
+  // las fuentes de Google fallan a propósito en la parte offline (la app usa la fuente del sistema): no cuentan como error
+  page.on('console', (m) => { const u = m.location().url || ''; if (m.type() === 'error' && !u.startsWith('https://fonts.')) errores.push(m.text() + ' ' + u); });
   const recibidos = [];
   await ctx.route('https://script.google.com/**', async (route) => {
     const req = route.request();
