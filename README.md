@@ -5,7 +5,7 @@ App de conteo de stock por área. Funciona sin conexión y envía cada área a G
 ## Estructura
 - `index.html`, `styles.css`, `app.js`: la app (sin dependencias ni build).
 - `catalogo.json`: productos y áreas en orden de recorrido. Se genera con `python tools/exportar_catalogo.py "<planilla.xlsx>" catalogo.json` (usa `../fase0/generar_catalogo.py`).
-- `sw.js`: service worker (offline). **Al cambiar cualquier archivo, subir `VERSION`** para que las tablets bajen lo nuevo.
+- `sw.js`: service worker (offline). **Al cambiar cualquier archivo, subir `VERSION` en `sw.js` y el `?v=` de `index.html`** para que las tablets bajen lo nuevo (GitHub Pages cachea 10 minutos).
 - `config.js`: URL del Apps Script (también se puede cargar desde la app, en Configuración).
 - `apps-script/Code.gs`: backend que se pega en la planilla de Google.
 - `tests/e2e.js`: test end-to-end con Playwright.
