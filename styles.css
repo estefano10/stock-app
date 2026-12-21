@@ -183,3 +183,50 @@ dialog .btn { min-height: 52px; font-size: 17px; }
   .acciones-pedido { grid-template-columns: 1fr; }
   .btn-pedido { min-height: 48px; padding: 0 16px; font-size: 16px; }
 }
+
+/* ---------- Fase 3: accesos, ingresos y consumo ---------- */
+.accesos { display: flex; gap: 10px; flex-wrap: wrap; }
+.acceso { display: inline-flex; align-items: center; gap: 10px; min-height: 56px; padding: 0 20px; border-radius: 14px; background: var(--blanco); border: 2px solid #D6D1C8; color: var(--tinta); font-size: 17px; font-weight: 600; text-decoration: none; }
+.acceso svg { color: var(--acento); }
+.ingreso-datos { display: grid; grid-template-columns: 220px 1fr; gap: 12px; }
+.campo { display: flex; flex-direction: column; gap: 6px; font-size: 15px; color: var(--gris); }
+.campo input { min-height: 52px; border-radius: 12px; border: 2px solid #D6D1C8; background: #fff; padding: 0 12px; font-size: 17px; color: var(--tinta); width: 100%; }
+.campo input:focus { border-color: var(--acento); outline: none; }
+.cargar-pedido { display: inline-flex; align-items: center; gap: 10px; align-self: flex-start; min-height: 52px; }
+.fila-ingreso { display: grid; grid-template-columns: minmax(0, 1fr) 110px 90px 44px; align-items: center; gap: 10px; padding: 10px 14px; border-bottom: 1px solid var(--chip); }
+.fila-ingreso:last-child, .fila-hist:last-child, .fila-cons:last-child { border-bottom: 0; }
+.fila-ingreso .n, .fila-hist .n, .fila-cons .n { font-size: 17px; font-weight: 600; min-width: 0; }
+.fila-ingreso .n small, .fila-hist .n small, .fila-cons .n small { display: block; font-size: 14px; font-weight: 400; color: var(--gris); }
+.fila-ingreso .u { font-size: 15px; color: var(--gris); }
+.quitar { width: 44px; height: 44px; border-radius: 12px; background: var(--chip); font-size: 24px; line-height: 1; color: #57534E; }
+.fila-hist { display: flex; justify-content: space-between; align-items: center; gap: 12px; padding: 10px 14px; border-bottom: 1px solid var(--chip); }
+.semana-nav { display: flex; justify-content: space-between; align-items: center; gap: 10px; font-weight: 600; }
+.semana-nav button:disabled { opacity: .4; }
+.resumen-cons { display: grid; grid-template-columns: repeat(3, 1fr); gap: 10px; }
+.resumen-cons div { background: var(--blanco); border-radius: 14px; padding: 12px 14px; display: flex; flex-direction: column; }
+.resumen-cons b { font-size: 26px; font-family: 'Space Grotesk', Inter, sans-serif; }
+.resumen-cons span { font-size: 14px; color: var(--gris); }
+.resumen-cons .rev b { color: #9A3412; }
+.filtro { display: flex; align-items: center; gap: 10px; min-height: 44px; font-size: 16px; font-weight: 500; }
+.filtro input { width: 22px; height: 22px; accent-color: var(--acento); }
+.fila-cons { display: grid; grid-template-columns: minmax(0, 1fr) repeat(4, 84px); align-items: center; gap: 8px; padding: 10px 14px; border-bottom: 1px solid var(--chip); font-variant-numeric: tabular-nums; }
+.fila-cons > span:not(.n), .fila-cons > b { text-align: right; font-size: 16px; }
+.fila-cons > b { font-size: 18px; }
+.fila-cons.enc { padding-top: 8px; padding-bottom: 6px; }
+.fila-cons.enc span { font-size: 13px; color: var(--gris); font-weight: 600; }
+.fila-cons.rev { background: var(--naranja-suave); }
+.fila-cons.rev > b, .fila-cons.rev small { color: #9A3412; }
+.acciones-pedido.una { grid-template-columns: 1fr; }
+@media (max-width: 560px) {
+  .accesos > a { flex: 1 1 100%; min-height: 48px; font-size: 16px; }
+  .ingreso-datos { grid-template-columns: 1fr; }
+  .semana-nav .ancho { display: none; }
+  .semana-nav button { min-width: 52px; font-size: 22px; }
+  .fila-ingreso { grid-template-columns: minmax(0, 1fr) 84px 44px; }
+  .fila-ingreso .u { display: none; }
+  .fila-cons { grid-template-columns: repeat(4, 1fr); row-gap: 2px; }
+  .fila-cons .n { grid-column: 1 / -1; }
+  .fila-cons.enc { display: none; }
+  .fila-cons > span:not(.n), .fila-cons > b { text-align: left; font-size: 15px; }
+  .fila-cons > span:not(.n)::before, .fila-cons > b::before { content: attr(data-l); display: block; font-size: 12px; font-weight: 400; color: var(--gris); }
+}

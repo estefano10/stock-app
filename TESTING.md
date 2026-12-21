@@ -52,3 +52,23 @@ Antes: enviá el conteo de al menos un área (ej. Cámara negativa) desde la tab
 - [ ] **Compartir por WhatsApp** abre WhatsApp con el pedido agrupado por categoría.
 - [ ] Después de descargar o compartir, en la planilla aparece la hoja **pedidos** con esas filas.
 - [ ] La primera vez, la planilla crea la hoja **parametros** (mín/máx sugeridos). Si cambiás un mín/máx ahí, el pedido lo usa al tocar Actualizar.
+
+## Ingresos y consumo (Fase 3)
+**Registrar ingreso** (Inicio > Registrar ingreso):
+- [ ] La fecha viene con la de hoy; no deja poner una fecha futura.
+- [ ] Si esta semana descargaste o compartiste un pedido, aparece "Cargar los N productos del pedido". Al tocarlo se cargan; si se pidió en la misma unidad en que se cuenta, viene con la cantidad del pedido, y si no (ej. "2 hormas" de algo que se cuenta en kg), viene vacío con el pedido como referencia.
+- [ ] El buscador agrega productos que no estaban en el pedido.
+- [ ] La × saca un producto.
+- [ ] Si un producto queda sin cantidad, no deja guardar y te lleva a ese campo.
+- [ ] Si salís a la mitad y volvés (o recargás), lo que estabas cargando sigue ahí.
+- [ ] Al guardar: el formulario queda limpio, aparece en "Últimos ingresos" y en la planilla, hoja **ingresos**, una fila por producto.
+- [ ] "Editar" en un ingreso viejo lo abre, y al guardar los cambios se **reemplaza** en la planilla (no se duplica).
+- [ ] Sin internet: se guarda igual, dice "en cola", y se envía solo al volver la señal.
+
+**Consumo** (Inicio > Consumo). Hace falta que la planilla tenga conteos de 2 semanas:
+- [ ] Muestra "Del conteo del X al del Y" y, por producto: anterior, + ingresos, − actual, = consumo.
+- [ ] Ejemplo para controlar a mano: anterior 30, ingresó 90, actual 20 → consumo 100.
+- [ ] Un consumo negativo aparece en naranja "para revisar" (falta un ingreso o hay un error de conteo). "Ver solo los que hay que revisar" filtra esos.
+- [ ] Si faltan áreas en alguna de las dos semanas, avisa arriba.
+- [ ] Las flechas cambian de semana. "Descargar Excel" baja `consumo-AAAA-MM-DD.csv`.
+- [ ] Regla de fechas: un ingreso cuenta para la semana si llegó **después** del conteo anterior y **hasta el día** del conteo actual (inclusive).

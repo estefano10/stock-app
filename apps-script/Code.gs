@@ -1,7 +1,8 @@
 /**
- * Backend de la app de stock (Fases 1 y 2).
+ * Backend de la app de stock (Fases 1 a 3).
  * Hojas: "conteos" (lo que mandan las tablets), "parametros" (mínimo, máximo y presentación de compra,
- * editables por el encargado) y "pedidos" (cada pedido que se descarga o comparte).
+ * editables por el encargado), "pedidos" (cada pedido que se descarga o comparte) e "ingresos"
+ * (mercadería recibida, para calcular el consumo real).
  * Publicar: Implementar > Nueva implementación > Aplicación web
  *   - Ejecutar como: yo   - Quién tiene acceso: cualquier persona
  * Copiar la URL que termina en /exec y pegarla en la app (Inicio > Configuración).
@@ -35,6 +36,7 @@ function doPost(e) {
     const d = JSON.parse(e.postData.contents);
     if (d && d.tipo === 'parametros_init') return json_(parametrosInit_(d));
     if (d && d.tipo === 'pedido') return json_(guardarPedido_(d));
+    if (d && d.tipo === 'ingreso') return json_(guardarIngreso_(d));
     const error = validar_(d);
     if (error) return json_({ ok: false, error: error });
     const sh = hoja_();
@@ -82,7 +84,8 @@ function doGet(e) {
   const p = (e && e.parameter) || {};
   if (p.accion === 'stock') return json_(stock_(p.semana));
   if (p.accion === 'parametros') return json_(parametros_());
-  if (p.accion !== 'anterior') return json_({ ok: true, app: 'stock', version: 2 });
+  if (p.accion === 'consumo') return json_(consumo_(p.semana));
+  if (p.accion !== 'anterior') return json_({ ok: true, app: 'stock', version: 3 });
   const antes = p.antes || '9999-12-31';
   const sh = hoja_();
   const n = sh.getLastRow();
@@ -190,4 +193,83 @@ function guardarPedido_(d) {
     if (filas.length) sh.getRange(sh.getLastRow() + 1, 1, filas.length, PEDIDO_COLS.length).setValues(filas);
     return { ok: true, filas: filas.length };
   }
+}
+
+// ---------------- Fase 3: ingresos y consumo ----------------
+const INGRESO_COLS = ['registrado', 'ingreso_id', 'fecha', 'proveedor', 'responsable', 'producto_id', 'nombre', 'categoria', 'cantidad', 'unidad'];
+const FECHA_RE = /^\d{4}-\d{2}-\d{2}$/;
+function fechaTxt_(v) { return v instanceof Date ? Utilities.formatDate(v, Session.getScriptTimeZone(), 'yyyy-MM-dd') : String(v); }
+
+/** Guarda un ingreso de mercadería (idempotente por ingreso_id: si se edita y se vuelve a mandar, reemplaza). */
+function guardarIngreso_(d) {
+  if (!d.ingreso_id || !FECHA_RE.test(d.fecha || '') || !Array.isArray(d.items) || d.items.length > 500) return { ok: false, error: 'ingreso inválido' };
+  for (let i = 0; i < d.items.length; i++) {
+    const c = d.items[i].cantidad;
+    if (!d.items[i].producto_id || typeof c !== 'number' || !isFinite(c) || c < 0 || c > 100000) return { ok: false, error: 'cantidad inválida' };
+  }
+  const sh = hojaCon_('ingresos', INGRESO_COLS);  // doPost ya tiene el lock
+  const n = sh.getLastRow();
+  if (n > 1) {
+    const ids = sh.getRange(2, 2, n - 1, 1).getValues();
+    for (let i = ids.length - 1; i >= 0; i--) if (ids[i][0] === d.ingreso_id) sh.deleteRow(i + 2);
+  }
+  const ahora = new Date();
+  const filas = d.items.map(function (it) {
+    return [ahora, d.ingreso_id, "'" + d.fecha, String(d.proveedor || '').slice(0, 80), String(d.responsable || '').slice(0, 60),
+      it.producto_id, it.nombre || '', it.categoria || '', Number(it.cantidad), it.unidad || ''];
+  });
+  if (filas.length) sh.getRange(sh.getLastRow() + 1, 1, filas.length, INGRESO_COLS.length).setValues(filas);
+  return { ok: true, filas: filas.length };
+}
+
+/** Stock de una semana (último envío de cada área) y la fecha del último conteo de esa semana. */
+function stockSemana_(datos, semana) {
+  const ultimo = {};
+  let fecha = '';
+  datos.forEach(function (r) { if (semanaTxt_(r[2]) === semana) ultimo[r[3]] = r[1]; });
+  const stock = {};
+  datos.forEach(function (r) {
+    if (semanaTxt_(r[2]) !== semana || ultimo[r[3]] !== r[1]) return;
+    const f = r[6] ? fechaTxt_(new Date(r[6])) : fechaTxt_(r[0]);
+    if (f > fecha) fecha = f;
+    if (r[13] !== 'SI') return;
+    stock[r[8]] = Math.round(((stock[r[8]] || 0) + Number(r[11])) * 1000) / 1000;
+  });
+  return { stock: stock, fecha: fecha, areas: Object.keys(ultimo).length };
+}
+
+/**
+ * GET ?accion=consumo&semana=YYYY-MM-DD (opcional: por defecto la última semana contada)
+ * Consumo = stock de la semana anterior + ingresos entre los dos conteos − stock de esta semana.
+ * Un ingreso cuenta si su fecha es posterior al conteo anterior y no posterior al conteo actual.
+ */
+function consumo_(semana) {
+  const sh = hoja_();
+  const n = sh.getLastRow();
+  const datos = n > 1 ? sh.getRange(2, 1, n - 1, COLUMNAS.length).getValues() : [];
+  const semanas = [];
+  datos.forEach(function (r) { const s = semanaTxt_(r[2]); if (semanas.indexOf(s) < 0) semanas.push(s); });
+  semanas.sort();
+  if (!semanas.length) return { ok: true, semana: null, anterior: null, semanas: [], filas: {} };
+  const w = FECHA_RE.test(semana || '') && semanas.indexOf(semana) >= 0 ? semana : semanas[semanas.length - 1];
+  const i = semanas.indexOf(w);
+  const act = stockSemana_(datos, w);
+  const res = { ok: true, semana: w, anterior: null, semanas: semanas, hasta: act.fecha, areas: act.areas, filas: {} };
+  if (i === 0) return res;
+  const ant = stockSemana_(datos, semanas[i - 1]);
+  res.anterior = semanas[i - 1]; res.desde = ant.fecha; res.areas_anterior = ant.areas;
+  const ing = {};
+  const shi = libro_().getSheetByName('ingresos');
+  if (shi && shi.getLastRow() > 1) {
+    shi.getRange(2, 1, shi.getLastRow() - 1, INGRESO_COLS.length).getValues().forEach(function (r) {
+      const f = fechaTxt_(r[2]);
+      if (f > ant.fecha && f <= act.fecha) ing[r[5]] = Math.round(((ing[r[5]] || 0) + Number(r[8])) * 1000) / 1000;
+    });
+  }
+  const ids = {};
+  [ant.stock, act.stock, ing].forEach(function (o) { Object.keys(o).forEach(function (k) { ids[k] = true; }); });
+  Object.keys(ids).forEach(function (id) {
+    res.filas[id] = { ant: id in ant.stock ? ant.stock[id] : null, ing: ing[id] || 0, act: id in act.stock ? act.stock[id] : null };
+  });
+  return res;
 }
