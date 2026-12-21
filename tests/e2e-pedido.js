@@ -63,8 +63,17 @@ const { crear } = require('./mock-apps-script');
   await lomo.locator('[data-uc]').fill('cajas de 10');
   await page.locator('.fila-pedido[data-id="CAR-011"] [data-sel]').uncheck();
   // agregar un producto que no estaba
-  await page.fill('#buscar', 'Queso sardo');
-  await page.click('.agregar button');
+  // el buscador muestra coincidencias mientras se escribe, sin acentos y en cualquier orden
+  await page.locator('#buscar').pressSequentially('sard');
+  await page.waitForSelector('.resultado[data-add="FIA-001"]');
+  await page.screenshot({ path: 'tests/capturas/buscador.png' }).catch(() => {});
+  await page.fill('#buscar', 'q');
+  assert.match(await page.textContent('#resultados'), /Seguí escribiendo/);
+  await page.fill('#buscar', 'xyzw');
+  assert.match(await page.textContent('#resultados'), /No hay productos/);
+  await page.fill('#buscar', 'sardo queso');
+  assert.ok(await page.locator('.resultado').count() <= 8);
+  await page.click('.resultado[data-add="FIA-001"]');
   await page.waitForSelector('.fila-pedido[data-id="FIA-001"]');
   await page.locator('.fila-pedido[data-id="FIA-001"] [data-qty]').fill('1');
   assert.equal(await page.locator('.fila-pedido[data-id="FIA-001"] [data-uc]').inputValue(), 'horma');

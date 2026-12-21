@@ -46,7 +46,7 @@ Antes: enviá el conteo de al menos un área (ej. Cámara negativa) desde la tab
 - [ ] Un producto en 0 sin máximo aparece **sin tildar** ("en 0"), para que decidas vos.
 - [ ] Cambiar una cantidad o la unidad de compra (texto libre: kg, cajas, horma…) queda guardado si salís y volvés.
 - [ ] Destildar un producto lo saca del pedido (el contador de arriba baja).
-- [ ] "Agregar otro producto": buscar por nombre, agregar, aparece en su categoría.
+- [ ] "Agregar otro producto": al escribir 2+ letras aparecen hasta 8 coincidencias (sin importar acentos ni el orden de las palabras); tocar una la agrega en su categoría. Enter agrega la primera.
 - [ ] **Actualizar** trae el stock nuevo de la planilla sin pisar lo que editaste a mano.
 - [ ] **Descargar Excel** baja `pedido-AAAA-MM-DD.csv` y abre bien en Excel/Sheets (acentos OK, columnas separadas).
 - [ ] **Compartir por WhatsApp** abre WhatsApp con el pedido agrupado por categoría.

@@ -54,6 +54,7 @@
     carrito: '<svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 4h2l2.4 11.2a2 2 0 0 0 2 1.6h7.7a2 2 0 0 0 2-1.5L21 8H6"/><circle cx="10" cy="20" r="1"/><circle cx="17" cy="20" r="1"/></svg>',
     bajar: '<svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 4v12M6 10l6 6 6-6M4 20h16"/></svg>',
     compartir: '<svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 12a9 9 0 0 1-13.5 7.8L3 21l1.2-4.5A9 9 0 1 1 21 12z"/></svg>',
+    mas: '<svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg>',
     lista: '<svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M8 6h13M8 12h13M8 18h13M3 6h.01M3 12h.01M3 18h.01"/></svg>'
   };
 
@@ -520,7 +521,7 @@
     const qty = (f) => ped.qty[f.id] ?? (f.sugerido > 0 ? f.sugerido : undefined);
     pantallaPedido.efectivo = { sel, qty };
     const enPedido = filas.filter((f) => sel(f) && qty(f) > 0).length;
-    const opciones = ids.filter((id) => !filas.some((f) => f.id === id)).map((id) => `<option value="${esc(CAT.productos[id].n)}"></option>`).join('');
+    const disponibles = ids.filter((id) => !filas.some((f) => f.id === id));
     $app.innerHTML = `
     <div class="pantalla">
       <div class="cab">
@@ -530,7 +531,7 @@
       </div>
       ${faltan.length ? `<div class="aviso" role="status">${icono.alerta}<span>Faltan ${faltan.length} de ${CAT.areas.length} áreas: ${esc(faltan.map((a) => a.n).join(', '))}. El stock puede estar incompleto.</span></div>` : ''}
       ${soloTablet.length ? `<p class="sub">Sin enviar, tomado de esta tablet: ${esc(soloTablet.map((a) => a.n).join(', '))}.</p>` : ''}
-      <p class="sub">${actualizado ? `Stock de la planilla, actualizado ${esc(new Date(actualizado).toLocaleTimeString('es-AR', { hour: '2-digit', minute: '2-digit' }))} h.` : 'Sin datos de la planilla: se usa lo contado en esta tablet.'} Lo sugerido es orientativo: ajustá las cantidades.</p>
+      <p class="sub">${actualizado ? `Stock de la planilla, actualizado ${esc(new Date(actualizado).toLocaleTimeString('es-AR', { hour: '2-digit', minute: '2-digit', hour12: false }))} h.` : 'Sin datos de la planilla: se usa lo contado en esta tablet.'} Lo sugerido es orientativo: ajustá las cantidades.</p>
       ${cats.length ? cats.map((c) => `<section class="seccion"><h2>${esc(c)}</h2><div class="lista">
         ${filas.filter((f) => f.p.c === c).map((f) => `
           <div class="fila-pedido ${sel(f) ? '' : 'apagada'}" data-id="${esc(f.id)}">
@@ -542,8 +543,8 @@
       </div></section>`).join('') : '<p class="tarjeta sub">No hay nada para pedir según lo contado. Podés agregar productos abajo.</p>'}
       <form class="agregar" data-acc="agregar">
         <label for="buscar" class="sub">Agregar otro producto</label>
-        <div class="agregar-fila"><input id="buscar" list="productos-lista" placeholder="Buscar producto…" autocomplete="off"><button class="mini borde" type="submit">Agregar</button></div>
-        <datalist id="productos-lista">${opciones}</datalist>
+        <input id="buscar" type="search" placeholder="Escribí parte del nombre…" autocomplete="off" aria-controls="resultados">
+        <div id="resultados" class="resultados" role="listbox" aria-label="Productos encontrados"></div>
       </form>
       <div class="acciones-pedido">
         <button class="btn btn-sec" data-acc="excel">${icono.bajar} Descargar Excel</button>
@@ -565,15 +566,35 @@
       });
       row.querySelector('[data-uc]').addEventListener('input', (e) => { ped.uc[id] = e.target.value.slice(0, 40); guardar(); });
     });
-    $app.querySelector('[data-acc="agregar"]').addEventListener('submit', (e) => {
-      e.preventDefault();
-      const q = normalizarTxt($app.querySelector('#buscar').value);
-      const id = Object.keys(CAT.productos).find((k) => normalizarTxt(CAT.productos[k].n) === q);
-      if (!id) { toast('No encontré ese producto'); return; }
+    // buscador: muestra coincidencias mientras se escribe (todas las palabras, sin importar acentos)
+    const $buscar = $app.querySelector('#buscar');
+    const $res = $app.querySelector('#resultados');
+    const agregar = (id) => {
       if (!ped.extra.includes(id)) ped.extra.push(id);
       ped.sel[id] = true; guardar(); pantallaPedido();
       const nueva = $app.querySelector(`.fila-pedido[data-id="${id}"] [data-qty]`);
       if (nueva) { nueva.scrollIntoView({ block: 'center' }); nueva.focus(); }
+      toast(`Agregado: ${CAT.productos[id].n}`);
+    };
+    let encontrados = [];
+    const buscar = () => {
+      const q = normalizarTxt($buscar.value);
+      if (q.length < 2) { encontrados = []; $res.innerHTML = q ? '<p class="sub">Seguí escribiendo…</p>' : ''; return; }
+      const palabras = q.split(' ');
+      encontrados = disponibles.map((id) => ({ id, n: normalizarTxt(CAT.productos[id].n) }))
+        .filter((x) => palabras.every((w) => x.n.includes(w)))
+        .sort((a, b) => (b.n.startsWith(q) - a.n.startsWith(q)) || a.n.localeCompare(b.n))
+        .slice(0, 8).map((x) => x.id);
+      $res.innerHTML = encontrados.length
+        ? encontrados.map((id) => `<button type="button" class="resultado" role="option" data-add="${esc(id)}">${icono.mas}<span>${esc(CAT.productos[id].n)}<small>${esc(CAT.productos[id].c)}</small></span></button>`).join('')
+        : '<p class="sub">No hay productos con ese nombre.</p>';
+    };
+    $buscar.addEventListener('input', buscar);
+    $res.addEventListener('click', (e) => { const b = e.target.closest('[data-add]'); if (b) agregar(b.dataset.add); });
+    $app.querySelector('[data-acc="agregar"]').addEventListener('submit', (e) => {
+      e.preventDefault();
+      buscar();
+      if (encontrados.length) agregar(encontrados[0]); else toast('No encontré ese producto');
     });
     $app.querySelector('[data-acc="actualizar"]').addEventListener('click', async () => {
       toast('Actualizando…');

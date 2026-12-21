@@ -170,7 +170,12 @@ dialog .btn { min-height: 52px; font-size: 17px; }
 .cant { font-family: var(--display); font-weight: 700; text-align: right; font-size: 20px; }
 .cant:focus, .uc:focus, .agregar input:focus { border-color: var(--acento); outline: none; }
 .agregar { display: flex; flex-direction: column; gap: 8px; }
-.agregar-fila { display: flex; gap: 10px; }
+.resultados { display: flex; flex-direction: column; gap: 6px; }
+.resultado { display: flex; align-items: center; gap: 12px; min-height: 52px; padding: 8px 14px; border: 0; border-radius: 12px; background: #fff; text-align: left; font: inherit; font-size: 17px; color: inherit; cursor: pointer; }
+.resultado svg { color: var(--acento); flex: none; }
+.resultado span { display: flex; flex-direction: column; }
+.resultado small { font-size: 13px; color: #6B655C; }
+.resultado:active { background: #EFEBE4; }
 .acciones-pedido { display: grid; grid-template-columns: 1fr 1.4fr; gap: 12px; margin-top: auto; }
 @media (max-width: 560px) {
   .fila-pedido { grid-template-columns: 40px minmax(0, 1fr) 84px; }
