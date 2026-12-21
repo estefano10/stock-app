@@ -27,6 +27,23 @@ AREAS = OrderedDict([
     ("LIBRERIA", ("Librería", 0, None)),
 ])
 
+# Áreas nuevas (no tenían hoja en el Excel) para los productos que nadie contaba
+AREAS_NUEVAS = ["Depósito de limpieza", "Vajilla y utensilios"]
+# Dónde se cuentan los productos que no estaban en ninguna hoja de área (por categoría)
+AREA_POR_CATEGORIA = {
+    "Limpieza": "Depósito de limpieza", "Vajilla y utensilios": "Vajilla y utensilios",
+    "Verdulería": "Cámara positiva", "Fiambres y lácteos": "Cámara positiva", "Pollo": "Cámara negativa",
+    "Carnes": "Cámara negativa", "Panificados": "Cámara negativa", "Almacén": "Depósito de secos",
+    "Bebidas con alcohol": "Depósito bebidas c/ alcohol", "Vinos y espumantes": "Depósito bebidas c/ alcohol",
+    "Librería": "Librería", "Descartables": "Descartables",
+}
+SUBZONA_AGREGADOS = "Agregados (ubicar)"
+
+
+def todas_las_areas():
+    return [a for a, _, _ in AREAS.values()] + AREAS_NUEVAS
+
+
 GRUPOS = OrderedDict([
     ("Carnes", "Alimentos"), ("Empanadas", "Alimentos"), ("Pollo", "Alimentos"),
     ("Pescado", "Alimentos"), ("Fiambres y lácteos", "Alimentos"), ("Verdulería", "Alimentos"),
@@ -293,7 +310,7 @@ def construir(general, areas):
         if p["unidad_general"] and p["unidades"] and p["unidad_general"] not in p["unidades"] \
                 and p["categoria"] not in ("Bebidas con alcohol", "Vinos y espumantes"):
             notas[p["clave"]].append(f"Unidad distinta: hoja general '{p['unidad_general']}' vs áreas '{', '.join(p['unidades'])}'.")
-        p["unidad_compra"], p["factor"] = sugerir_compra(p)
+        p["presentacion"], p["min_sug"], p["max_sug"] = sugerir_compra(p)
         if len(p["nombres_excel"]) > 1:
             variantes = [n.strip() for n in p["nombres_excel"]]
             if len({v for v in variantes}) > 1:
@@ -306,17 +323,56 @@ def construir(general, areas):
 
 
 def sugerir_compra(p):
+    """Devuelve (presentación de compra en texto libre, stock mínimo sugerido, stock máximo sugerido).
+
+    El máximo sugerido sale de lo que había + lo que se pidió en la planilla, solo cuando el pedido
+    está en la misma unidad en la que se cuenta. Es una sugerencia: el encargado decide.
+    """
     ped = p.get("pedido")
-    if isinstance(ped, str):
-        m = re.match(r"\s*[\d.,]*\s*([A-Za-zÁÉÍÓÚáéíóú]+)", ped)
-        if m:
-            u = normalizar(m.group(1)).rstrip("s")
-            u = {"horma": "horma", "cajon": "cajón", "caja": "caja", "pack": "pack", "botella": "botella",
-                 "unidade": "unidad", "sachet": "sachet", "lt": "litro", "sobre": "sobre", "paquete": "paquete"}.get(u, u)
-            if u == p["unidad_conteo"] or (u == "botella" and p["unidad_conteo"] == "botella"):
-                return u, 1
-            return u, None  # factor a completar
-    return p["unidad_conteo"], 1 if p["unidad_conteo"] else None
+    total = p.get("total_excel") or 0
+    n, u = None, None
+    if es_numero(ped):
+        n = float(ped)
+    elif isinstance(ped, str):
+        m = re.match(r"\s*([\d.,]+)?\s*([A-Za-zÁÉÍÓÚáéíóú]+)?", ped)
+        if m and m.group(1):
+            n = float(m.group(1).replace(",", "."))
+        if m and m.group(2):
+            u = normalizar(m.group(2)).rstrip("s")
+            u = {"cajon": "cajón", "unidade": "unidad", "lt": "litro"}.get(u, u)
+    presentacion = ""
+    if u and u not in (p["unidad_conteo"], "unidad", "kg", "litro", "botella"):
+        presentacion = u  # ej. horma, cajón, pack: a completar cuánto trae
+        n = None
+    if n is None:
+        return presentacion, None, None
+    maximo = round(total + n, 1)
+    if maximo <= 0:
+        return presentacion, None, None
+    return presentacion, round(maximo * 0.3, 1), maximo
+
+
+def asignar_sin_area(productos, areas):
+    """Agrega una ubicación a los productos que no se contaban en ningún área."""
+    contados = {f["clave"] for f in areas}
+    ultimo = Counter()
+    for f in areas:
+        ultimo[f["area"]] = max(ultimo[f["area"]], f["orden"])
+    nuevas = []
+    for p in sorted(productos.values(), key=lambda x: x["id"]):
+        if p["clave"] in contados:
+            continue
+        area = AREA_POR_CATEGORIA.get(p["categoria"], "Depósito de secos")
+        ultimo[area] += 1
+        nuevas.append({"hoja": None, "area": area, "fila": None, "subzona": SUBZONA_AGREGADOS,
+                       "orden": ultimo[area], "nombre": p["nombre"], "unidad": None, "cantidad": None,
+                       "clave": p["clave"]})
+        if not p["unidad_conteo"]:
+            p["unidad_conteo"] = "unidad"
+    orden_areas = todas_las_areas()
+    todas = areas + nuevas
+    todas.sort(key=lambda f: (orden_areas.index(f["area"]), f["orden"]))
+    return todas, len(nuevas)
 
 
 def escribir(productos, notas, areas, general, salida):
@@ -335,25 +391,23 @@ def escribir(productos, notas, areas, general, salida):
     # 1. productos
     ws = wb.active
     ws.title = "productos"
-    hoja(ws, ["id", "nombre", "grupo", "categoria", "unidad_conteo", "unidad_compra", "factor",
-              "stock_min", "stock_max", "activo", "revisar", "nombres_en_excel"],
-         [10, 34, 11, 20, 14, 14, 8, 10, 10, 8, 70, 50])
+    hoja(ws, ["id", "nombre", "grupo", "categoria", "unidad_conteo", "presentacion_compra",
+              "stock_min_sugerido", "stock_max_sugerido", "activo", "revisar", "nombres_en_excel"],
+         [10, 34, 11, 20, 14, 18, 12, 12, 8, 70, 50])
     orden_cat = list(GRUPOS)
     lista = sorted(productos.values(), key=lambda p: p["id"])
     lista.sort(key=lambda p: orden_cat.index(p["categoria"]))
     for p in lista:
         ws.append([p["id"], p["nombre"], GRUPOS[p["categoria"]], p["categoria"], p["unidad_conteo"],
-                   p["unidad_compra"], p["factor"], None, None, "SI", " ".join(notas.get(p["clave"], [])),
+                   p["presentacion"], p["min_sug"], p["max_sug"], "SI", " ".join(notas.get(p["clave"], [])),
                    " | ".join(n.strip() for n in p["nombres_excel"])])
         row = ws.max_row
-        if p["factor"] is None:
-            ws.cell(row, 7).fill = amarillo
         if notas.get(p["clave"]):
-            ws.cell(row, 11).fill = amarillo
-        ws.cell(row, 11).alignment = Alignment(wrap_text=True, vertical="top")
+            ws.cell(row, 10).fill = amarillo
+        ws.cell(row, 10).alignment = Alignment(wrap_text=True, vertical="top")
     dv = DataValidation(type="list", formula1='"SI,NO"', allow_blank=False)
     ws.add_data_validation(dv)
-    dv.add(f"J2:J{ws.max_row}")
+    dv.add(f"I2:I{ws.max_row}")
     dv2 = DataValidation(type="list", formula1="=categorias!$A$2:$A$%d" % (len(GRUPOS) + 1))
     ws.add_data_validation(dv2)
     dv2.add(f"D2:D{ws.max_row}")
@@ -368,13 +422,13 @@ def escribir(productos, notas, areas, general, salida):
         ws.append([p["id"], p["nombre"], f["area"], f["subzona"], f["orden"], str(f["nombre"]).strip()])
     ws.auto_filter.ref = ws.dimensions
 
-    # 3. sin área: productos que nadie cuenta
-    contados = {f["clave"] for f in areas}
-    ws = wb.create_sheet("sin_area")
-    hoja(ws, ["producto_id", "nombre", "categoria", "area_propuesta"], [11, 40, 20, 26])
-    for p in lista:
-        if p["clave"] not in contados:
-            ws.append([p["id"], p["nombre"], p["categoria"], None])
+    # 3. agregados: productos que nadie contaba y ahora tienen área
+    ws = wb.create_sheet("agregados")
+    hoja(ws, ["producto_id", "nombre", "categoria", "area"], [11, 40, 20, 28])
+    for f in areas:
+        if f["subzona"] == SUBZONA_AGREGADOS:
+            p = productos[f["clave"]]
+            ws.append([p["id"], p["nombre"], p["categoria"], f["area"]])
 
     # 4. conciliación: total que suma el catálogo vs el que calculó el Excel
     ws = wb.create_sheet("conciliacion")
@@ -403,8 +457,9 @@ def escribir(productos, notas, areas, general, salida):
     # 6. áreas
     ws = wb.create_sheet("areas")
     hoja(ws, ["orden", "area", "hoja_excel"], [7, 28, 22])
-    for i, (h, (a, _, _)) in enumerate(AREAS.items(), 1):
-        ws.append([i, a, h])
+    hojas = {a: h for h, (a, _, _) in AREAS.items()}
+    for i, a in enumerate(todas_las_areas(), 1):
+        ws.append([i, a, hojas.get(a, "(nueva)")])
 
     wb.save(salida)
 
@@ -415,6 +470,7 @@ def main(entrada, salida):
     general = leer_general(wb_f, wb_v)
     areas = leer_areas(wb_v)
     productos, notas = construir(general, areas)
+    areas, _ = asignar_sin_area(productos, areas)
     escribir(productos, notas, areas, general, salida)
     return productos, notas, areas
 

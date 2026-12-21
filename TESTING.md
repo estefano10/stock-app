@@ -37,3 +37,18 @@ Probar en la tablet en vertical y en un celular. Marcar ✅ / ❌ y anotar qué 
 - [ ] Dos tablets contando áreas distintas a la vez → ambas llegan a la planilla.
 - [ ] Dos envíos de la misma área → en la Fase 2 vale el último (anotar si molesta ver los dos en la hoja).
 - [ ] Cambio de semana (poner la fecha del sistema al lunes siguiente): lo contado pasa a "semana pasada" y todo vuelve a Pendiente.
+
+## Pedido sugerido (Fase 2)
+Antes: enviá el conteo de al menos un área (ej. Cámara negativa) desde la tablet.
+- [ ] En Inicio aparece el botón **Ver pedido**; al tocarlo abre "Pedido sugerido" con la semana actual.
+- [ ] Si faltan áreas por enviar, arriba avisa cuáles faltan (el stock puede estar incompleto).
+- [ ] Un producto con stock por debajo del mínimo aparece tildado con una cantidad sugerida (máximo − stock).
+- [ ] Un producto en 0 sin máximo aparece **sin tildar** ("en 0"), para que decidas vos.
+- [ ] Cambiar una cantidad o la unidad de compra (texto libre: kg, cajas, horma…) queda guardado si salís y volvés.
+- [ ] Destildar un producto lo saca del pedido (el contador de arriba baja).
+- [ ] "Agregar otro producto": buscar por nombre, agregar, aparece en su categoría.
+- [ ] **Actualizar** trae el stock nuevo de la planilla sin pisar lo que editaste a mano.
+- [ ] **Descargar Excel** baja `pedido-AAAA-MM-DD.csv` y abre bien en Excel/Sheets (acentos OK, columnas separadas).
+- [ ] **Compartir por WhatsApp** abre WhatsApp con el pedido agrupado por categoría.
+- [ ] Después de descargar o compartir, en la planilla aparece la hoja **pedidos** con esas filas.
+- [ ] La primera vez, la planilla crea la hoja **parametros** (mín/máx sugeridos). Si cambiás un mín/máx ahí, el pedido lo usa al tocar Actualizar.

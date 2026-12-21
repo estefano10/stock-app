@@ -55,9 +55,20 @@ def test_toda_ubicacion_apunta_a_un_producto(catalogo):
     assert all(r[0] in ids for r in filas(catalogo["ubicaciones"]))
 
 
-def test_las_12_areas_tienen_productos(catalogo):
+def test_las_14_areas_tienen_productos(catalogo):
     areas = {r[2] for r in filas(catalogo["ubicaciones"])}
-    assert len(areas) == 12
+    assert len(areas) == 14
+
+
+def test_todo_producto_se_cuenta_en_algun_area(catalogo):
+    ubicados = {r[0] for r in filas(catalogo["ubicaciones"])}
+    assert all(r[0] in ubicados for r in filas(catalogo["productos"]))
+
+
+def test_maximo_sugerido_mayor_o_igual_al_minimo(catalogo):
+    for r in filas(catalogo["productos"]):
+        if r[7] is not None:
+            assert r[6] is not None and 0 < r[6] <= r[7], r
 
 
 def test_todo_producto_tiene_categoria_y_grupo_validos(catalogo):

@@ -15,7 +15,8 @@ import generar_catalogo as g  # noqa: E402
 
 CORTOS = {"Cámara negativa": "CN", "Cámara positiva": "CP", "Cocina secundaria": "CS", "Cocina principal": "CC",
           "Depósito de secos": "DS", "Descartables": "DE", "Barra bar": "BB", "Barra resto": "BR",
-          "Pre-frío": "PF", "Depósito bebidas c/ alcohol": "BA", "Depósito de bebidas": "DB", "Librería": "LI"}
+          "Pre-frío": "PF", "Depósito bebidas c/ alcohol": "BA", "Depósito de bebidas": "DB", "Librería": "LI",
+          "Depósito de limpieza": "LM", "Vajilla y utensilios": "VU"}
 NOTAS = {"Cámara negativa": "Contá de izquierda a derecha", "Depósito de secos": "Contá de izquierda a derecha"}
 
 
@@ -32,8 +33,12 @@ def main(planilla, salida, semana_planilla="2026-12-07"):
         if p["clave"] in usados:
             out_prod[p["id"]] = {"n": p["nombre"], "c": p["categoria"], "g": g.GRUPOS[p["categoria"]],
                                  "u": p["unidad_conteo"] or "unidad"}
+            if p["presentacion"]:
+                out_prod[p["id"]]["pc"] = p["presentacion"]
+            if p["max_sug"] is not None:
+                out_prod[p["id"]]["mn"], out_prod[p["id"]]["mx"] = p["min_sug"], p["max_sug"]
     areas = []
-    for hoja, (nombre, _, _) in g.AREAS.items():
+    for nombre in g.todas_las_areas():
         items = []
         for f in filas:
             if f["area"] != nombre:
@@ -45,7 +50,7 @@ def main(planilla, salida, semana_planilla="2026-12-07"):
             items.append(item)
         areas.append({"id": slug(nombre), "n": nombre, "corto": CORTOS[nombre], "nota": NOTAS.get(nombre, ""),
                       "items": items})
-    data = {"version": 1, "semana_anterior": semana_planilla, "productos": out_prod, "areas": areas}
+    data = {"version": 2, "semana_anterior": semana_planilla, "productos": out_prod, "areas": areas}
     Path(salida).write_text(json.dumps(data, ensure_ascii=False, separators=(",", ":")), encoding="utf-8")
     return data
 

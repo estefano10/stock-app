@@ -5,6 +5,8 @@
   const CLAVE_ESTADO = 'stock.estado.v1';
   const CLAVE_ANT = 'stock.anterior.v1';
   const CLAVE_URL = 'stock.url.v1';
+  const CLAVE_SRV = 'stock.servidor.v1';     // último stock/parámetros traídos de la planilla
+  const CLAVE_DISP = 'stock.dispositivo.v1';
   const $app = document.getElementById('app');
   const $dlg = document.getElementById('dlg');
   const $toast = document.getElementById('toast');
@@ -49,6 +51,9 @@
     sig: '<svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 12h14M13 6l6 6-6 6"/></svg>',
     ok: '<svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 12l5 5L20 7"/></svg>',
     alerta: '<svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 9v4M12 17h.01M10.3 3.9L1.8 18a2 2 0 0 0 1.7 3h17a2 2 0 0 0 1.7-3L13.7 3.9a2 2 0 0 0-3.4 0z"/></svg>',
+    carrito: '<svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 4h2l2.4 11.2a2 2 0 0 0 2 1.6h7.7a2 2 0 0 0 2-1.5L21 8H6"/><circle cx="10" cy="20" r="1"/><circle cx="17" cy="20" r="1"/></svg>',
+    bajar: '<svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 4v12M6 10l6 6 6-6M4 20h16"/></svg>',
+    compartir: '<svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 12a9 9 0 0 1-13.5 7.8L3 21l1.2-4.5A9 9 0 1 1 21 12z"/></svg>',
     lista: '<svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M8 6h13M8 12h13M8 18h13M3 6h.01M3 12h.01M3 18h.01"/></svg>'
   };
 
@@ -116,6 +121,7 @@
   function render() {
     const partes = location.hash.replace(/^#\/?/, '').split('/').filter(Boolean);
     window.scrollTo(0, 0);
+    if (partes[0] === 'pedido') { teclaFisica = null; pantallaPedido.cargado = false; return pantallaPedido(); }
     if (partes[0] === 'area' && area(partes[1])) {
       if (partes[2] === 'resumen') return pantallaResumen(area(partes[1]));
       const i = Math.max(0, Math.min(parseInt(partes[2] || '0', 10) || 0, area(partes[1]).items.length - 1));
@@ -140,6 +146,7 @@
           <p class="responsable">Responsable: <strong>${estado.responsable ? esc(estado.responsable) : 'sin cargar'}</strong>
             <button class="link-btn" data-acc="responsable">${estado.responsable ? 'Cambiar' : 'Cargar nombre'}</button></p>
         </div>
+        <a class="btn-pedido" href="#/pedido">${icono.carrito} Ver pedido</a>
       </div>
       <section class="tarjeta progreso-gral" aria-label="Progreso de la semana">
         <div class="fila"><p style="font-size:18px;font-weight:600">${listas} de ${CAT.areas.length} áreas listas</p>
@@ -401,16 +408,17 @@
     for (const envio of [...estado.cola]) {
       try {
         await postear(envio, url);
-        estado.cola = estado.cola.filter((e) => e.envio_id !== envio.envio_id);
-        const st = estado.areas[envio.area_id];
+        estado.cola = estado.cola.filter((e) => (e.envio_id || e.pedido_id) !== (envio.envio_id || envio.pedido_id));
+        const st = envio.area_id ? estado.areas[envio.area_id] : null;
         if (st && st.envio && st.envio.id === envio.envio_id) { st.envio.estado = 'ok'; st.envio.en = new Date().toISOString(); }
+        if (envio.tipo === 'pedido' && estado.pedido) estado.pedido.guardado = new Date().toISOString();
         enviados++;
         guardar();
       } catch (e) { fallo = e; break; }
     }
     procesando = false;
     if (avisar || enviados) toast(fallo ? `No se pudo enviar (${fallo.message}). Queda en cola.` : `Enviado a la planilla ✓`);
-    render();
+    if (!location.hash.startsWith('#/pedido')) render();
   }
   async function traerAnterior() {
     const url = urlScript();
@@ -431,6 +439,191 @@
         Object.assign(anterior.vals, nuevo); anterior.semana = data.semana; anterior.origen = 'servidor'; guardarAnterior();
       }
     } catch (e) { /* sin red o sin backend: se usa lo que había */ }
+  }
+
+
+  // ---------- Pedido (Fase 2) ----------
+  function dispositivo() {
+    let d = localStorage.getItem(CLAVE_DISP);
+    if (!d) { d = uuid().slice(0, 8); localStorage.setItem(CLAVE_DISP, d); }
+    return d;
+  }
+  function leerSrv() { try { return JSON.parse(localStorage.getItem(CLAVE_SRV)) || {}; } catch (e) { return {}; } }
+  function guardarSrv(x) { localStorage.setItem(CLAVE_SRV, JSON.stringify(x)); }
+
+  async function traerPedidoServidor() {
+    const url = urlScript();
+    if (!url || !navigator.onLine) return { ok: false, motivo: url ? 'sin conexión' : 'planilla sin configurar' };
+    try {
+      const [st, pa] = await Promise.all([
+        fetch(`${url}?accion=stock&semana=${encodeURIComponent(estado.semana)}`).then((r) => r.json()),
+        fetch(`${url}?accion=parametros`).then((r) => r.json())
+      ]);
+      if (!st.ok || !pa.ok) throw new Error(st.error || pa.error || 'error');
+      const srv = { semana: estado.semana, stock: st.stock || {}, areas: st.areas || {}, parametros: pa.parametros || {}, en: new Date().toISOString() };
+      guardarSrv(srv);
+      if (!pa.existe || !Object.keys(pa.parametros || {}).length) inicializarParametros(url);
+      return { ok: true };
+    } catch (e) { return { ok: false, motivo: 'no se pudo leer la planilla' }; }
+  }
+  function inicializarParametros(url) {
+    const filas = Object.entries(CAT.productos).map(([id, p]) => ({
+      producto_id: id, nombre: p.n, categoria: p.c, unidad: p.u, presentacion: p.pc || '',
+      min: p.mn ?? null, max: p.mx ?? null
+    }));
+    fetch(url, { method: 'POST', body: JSON.stringify({ tipo: 'parametros_init', filas }), headers: { 'Content-Type': 'text/plain;charset=utf-8' } }).catch(() => {});
+  }
+
+  function datosPedido() {
+    const srv = leerSrv();
+    const deServidor = srv.semana === estado.semana;
+    const stock = {}, areasOk = {};
+    if (deServidor) { Object.assign(stock, srv.stock); Object.keys(srv.areas || {}).forEach((a) => { areasOk[a] = 'planilla'; }); }
+    // áreas contadas en esta tablet que la planilla todavía no tiene
+    CAT.areas.forEach((a) => {
+      if (areasOk[a.id]) return;
+      const vals = estado.areas[a.id].vals;
+      const ks = Object.keys(vals);
+      if (!ks.length) return;
+      areasOk[a.id] = 'tablet';
+      a.items.forEach((it) => { if (vals[it.k] !== undefined) stock[it.p] = Math.round(((stock[it.p] || 0) + vals[it.k]) * 1000) / 1000; });
+    });
+    const param = (deServidor || srv.parametros) ? (srv.parametros || {}) : {};
+    return { stock, areasOk, param, actualizado: deServidor ? srv.en : null };
+  }
+
+  function pantallaPedido() {
+    if (!estado.pedido || estado.pedido.semana !== estado.semana) estado.pedido = { semana: estado.semana, sel: {}, qty: {}, uc: {}, extra: [] };
+    const ped = estado.pedido;
+    const { stock, areasOk, param, actualizado } = datosPedido();
+    const faltan = CAT.areas.filter((a) => !areasOk[a.id]);
+    const soloTablet = CAT.areas.filter((a) => areasOk[a.id] === 'tablet');
+    const filas = [];
+    const ids = Object.keys(CAT.productos);
+    ids.forEach((id) => {
+      const p = CAT.productos[id];
+      const pr = param[id] || {};
+      const mx = pr.mx ?? p.mx ?? null;
+      const mn = pr.mn ?? p.mn ?? mx;
+      const pc = pr.pc || p.pc || '';
+      const s = stock[id];
+      let sugerido = null, motivo = '';
+      if (mx != null && s !== undefined && s <= (mn ?? mx)) { sugerido = Math.ceil((mx - s) * 10) / 10; motivo = 'sugerido'; }
+      else if (s === 0 && mx == null) motivo = 'en 0';
+      const manual = ped.qty[id] !== undefined || ped.sel[id] !== undefined || ped.extra.includes(id);
+      if (!(sugerido > 0) && motivo !== 'en 0' && !manual) return;
+      filas.push({ id, p, s, mx, sugerido, motivo, uc: ped.uc[id] ?? (pc || p.u) });
+    });
+    const cats = [...new Set(filas.map((f) => f.p.c))];
+    // lo que tocó el encargado manda; si no tocó nada, vale lo sugerido
+    const sel = (f) => ped.sel[f.id] ?? (f.sugerido > 0 || ped.extra.includes(f.id));
+    const qty = (f) => ped.qty[f.id] ?? (f.sugerido > 0 ? f.sugerido : undefined);
+    pantallaPedido.efectivo = { sel, qty };
+    const enPedido = filas.filter((f) => sel(f) && qty(f) > 0).length;
+    const opciones = ids.filter((id) => !filas.some((f) => f.id === id)).map((id) => `<option value="${esc(CAT.productos[id].n)}"></option>`).join('');
+    $app.innerHTML = `
+    <div class="pantalla">
+      <div class="cab">
+        <a class="volver" href="#/" aria-label="Volver al inicio">${icono.atras}</a>
+        <div class="centro"><h1>Pedido sugerido</h1><p class="sub">Semana del ${esc(estado.semana.split('-').reverse().slice(0, 2).join('/'))} · <span id="cuenta">${enPedido}</span> productos en el pedido</p></div>
+        <button class="link-btn" data-acc="actualizar">Actualizar</button>
+      </div>
+      ${faltan.length ? `<div class="aviso" role="status">${icono.alerta}<span>Faltan ${faltan.length} de ${CAT.areas.length} áreas: ${esc(faltan.map((a) => a.n).join(', '))}. El stock puede estar incompleto.</span></div>` : ''}
+      ${soloTablet.length ? `<p class="sub">Sin enviar, tomado de esta tablet: ${esc(soloTablet.map((a) => a.n).join(', '))}.</p>` : ''}
+      <p class="sub">${actualizado ? `Stock de la planilla, actualizado ${esc(new Date(actualizado).toLocaleTimeString('es-AR', { hour: '2-digit', minute: '2-digit' }))} h.` : 'Sin datos de la planilla: se usa lo contado en esta tablet.'} Lo sugerido es orientativo: ajustá las cantidades.</p>
+      ${cats.length ? cats.map((c) => `<section class="seccion"><h2>${esc(c)}</h2><div class="lista">
+        ${filas.filter((f) => f.p.c === c).map((f) => `
+          <div class="fila-pedido ${sel(f) ? '' : 'apagada'}" data-id="${esc(f.id)}">
+            <label class="check"><input type="checkbox" data-sel ${sel(f) ? 'checked' : ''} aria-label="Incluir ${esc(f.p.n)}"></label>
+            <span class="n">${esc(f.p.n)}<small>${f.s === undefined ? 'sin contar' : `stock ${fmt(f.s)} ${esc(f.p.u)}`}${f.mx != null ? ` · máx ${fmt(f.mx)}` : ''}${f.motivo === 'en 0' ? ' · en 0, sin máximo' : ''}</small></span>
+            <input class="cant" data-qty inputmode="decimal" aria-label="Cantidad a pedir de ${esc(f.p.n)}" value="${qty(f) !== undefined ? esc(String(qty(f)).replace('.', ',')) : ''}" placeholder="0">
+            <input class="uc" data-uc aria-label="Unidad de compra de ${esc(f.p.n)}" value="${esc(f.uc)}" placeholder="unidad">
+          </div>`).join('')}
+      </div></section>`).join('') : '<p class="tarjeta sub">No hay nada para pedir según lo contado. Podés agregar productos abajo.</p>'}
+      <form class="agregar" data-acc="agregar">
+        <label for="buscar" class="sub">Agregar otro producto</label>
+        <div class="agregar-fila"><input id="buscar" list="productos-lista" placeholder="Buscar producto…" autocomplete="off"><button class="mini borde" type="submit">Agregar</button></div>
+        <datalist id="productos-lista">${opciones}</datalist>
+      </form>
+      <div class="acciones-pedido">
+        <button class="btn btn-sec" data-acc="excel">${icono.bajar} Descargar Excel</button>
+        <button class="btn btn-pri" data-acc="whatsapp">${icono.compartir} Compartir por WhatsApp</button>
+      </div>
+      <p class="nota-envio">${ped.guardado ? `Pedido guardado en la planilla · ${esc(new Date(ped.guardado).toLocaleString('es-AR', { dateStyle: 'short', timeStyle: 'short' }))}` : 'Al descargar o compartir, el pedido se guarda en la planilla.'}</p>
+    </div>`;
+
+    const cuenta = () => { $app.querySelector('#cuenta').textContent = filas.filter((f) => sel(f) && qty(f) > 0).length; };
+    $app.querySelectorAll('.fila-pedido').forEach((row) => {
+      const id = row.dataset.id;
+      row.querySelector('[data-sel]').addEventListener('change', (e) => { ped.sel[id] = e.target.checked; row.classList.toggle('apagada', !e.target.checked); guardar(); cuenta(); });
+      row.querySelector('[data-qty]').addEventListener('input', (e) => {
+        const v = e.target.value.replace(',', '.').replace(/[^0-9.]/g, '');
+        const n = parseFloat(v);
+        ped.qty[id] = (v === '' || isNaN(n)) ? 0 : n;
+        if (n > 0 && !row.querySelector('[data-sel]').checked) { ped.sel[id] = true; row.querySelector('[data-sel]').checked = true; row.classList.remove('apagada'); }
+        guardar(); cuenta();
+      });
+      row.querySelector('[data-uc]').addEventListener('input', (e) => { ped.uc[id] = e.target.value.slice(0, 40); guardar(); });
+    });
+    $app.querySelector('[data-acc="agregar"]').addEventListener('submit', (e) => {
+      e.preventDefault();
+      const q = normalizarTxt($app.querySelector('#buscar').value);
+      const id = Object.keys(CAT.productos).find((k) => normalizarTxt(CAT.productos[k].n) === q);
+      if (!id) { toast('No encontré ese producto'); return; }
+      if (!ped.extra.includes(id)) ped.extra.push(id);
+      ped.sel[id] = true; guardar(); pantallaPedido();
+      const nueva = $app.querySelector(`.fila-pedido[data-id="${id}"] [data-qty]`);
+      if (nueva) { nueva.scrollIntoView({ block: 'center' }); nueva.focus(); }
+    });
+    $app.querySelector('[data-acc="actualizar"]').addEventListener('click', async () => {
+      toast('Actualizando…');
+      const r = await traerPedidoServidor();
+      if (!r.ok) toast(`No se pudo actualizar: ${r.motivo}`);
+      if (location.hash.startsWith('#/pedido')) pantallaPedido();
+    });
+    $app.querySelector('[data-acc="excel"]').addEventListener('click', () => { const it = itemsPedido(filas); if (!it.length) return toast('El pedido está vacío'); descargarCsv(it); guardarPedido(it); });
+    $app.querySelector('[data-acc="whatsapp"]').addEventListener('click', () => { const it = itemsPedido(filas); if (!it.length) return toast('El pedido está vacío'); compartirWhatsapp(it); guardarPedido(it); });
+    if (!pantallaPedido.cargado) { pantallaPedido.cargado = true; traerPedidoServidor().then((r) => { if (r.ok && location.hash.startsWith('#/pedido')) pantallaPedido(); }); }
+  }
+  const normalizarTxt = (t) => String(t || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/\s+/g, ' ').trim().toLowerCase();
+
+  function itemsPedido(filas) {
+    const ped = estado.pedido;
+    const { sel, qty } = pantallaPedido.efectivo;
+    return filas.filter((f) => sel(f) && qty(f) > 0).map((f) => ({
+      producto_id: f.id, nombre: f.p.n, categoria: f.p.c, stock: f.s === undefined ? null : f.s,
+      cantidad: qty(f), unidad_compra: (ped.uc[f.id] ?? f.uc) || f.p.u
+    }));
+  }
+  function textoPedido(items) {
+    const sem = estado.semana.split('-').reverse().slice(0, 2).join('/');
+    const cats = [...new Set(items.map((i) => i.categoria))];
+    return `*Pedido semana del ${sem}*` + (estado.responsable ? ` (${estado.responsable})` : '') + '\n' +
+      cats.map((c) => `\n*${c}*\n` + items.filter((i) => i.categoria === c).map((i) => `- ${i.nombre}: ${fmt(i.cantidad)} ${i.unidad_compra}`).join('\n')).join('\n');
+  }
+  function descargarCsv(items) {
+    const cel = (v) => `"${String(v ?? '').replace(/"/g, '""')}"`;
+    const num = (n) => (n === null || n === undefined) ? '' : String(n).replace('.', ',');
+    const lineas = [['Categoría', 'Producto', 'Cantidad', 'Unidad de compra', 'Stock actual'].map(cel).join(';')]
+      .concat(items.map((i) => [cel(i.categoria), cel(i.nombre), num(i.cantidad), cel(i.unidad_compra), num(i.stock)].join(';')));
+    const blob = new Blob(['\ufeff' + lineas.join('\r\n')], { type: 'text/csv;charset=utf-8' });
+    const a = document.createElement('a');
+    a.href = URL.createObjectURL(blob);
+    a.download = `pedido-${estado.semana}.csv`;
+    document.body.appendChild(a); a.click(); a.remove();
+    setTimeout(() => URL.revokeObjectURL(a.href), 2000);
+  }
+  async function compartirWhatsapp(items) {
+    const texto = textoPedido(items);
+    if (navigator.share) { try { await navigator.share({ text: texto }); return; } catch (e) { if (e && e.name === 'AbortError') return; } }
+    window.open(`https://wa.me/?text=${encodeURIComponent(texto)}`, '_blank', 'noopener');
+  }
+  function guardarPedido(items) {
+    const envio = { tipo: 'pedido', pedido_id: `${estado.semana}-${dispositivo()}`, semana: estado.semana, encargado: estado.responsable, items };
+    estado.cola = estado.cola.filter((e) => e.pedido_id !== envio.pedido_id);
+    estado.cola.push(envio);
+    guardar();
+    procesarCola();
   }
 
   // ---------- arranque ----------
@@ -455,6 +648,6 @@
     }
   }
   // para los tests
-  window.__stock = { lunesDe, esRaro: (...a) => esRaro(...a), get estado() { return estado; }, get catalogo() { return CAT; } };
+  window.__stock = { lunesDe, esRaro: (...a) => esRaro(...a), textoPedido, get estado() { return estado; }, get catalogo() { return CAT; } };
   iniciar();
 })();

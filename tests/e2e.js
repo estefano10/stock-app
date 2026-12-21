@@ -1,7 +1,7 @@
 const { chromium } = require('playwright')  // npm i -D playwright; servir la app en :8765 (python -m http.server 8765);
 const assert = require('assert');
 (async () => {
-  const browser = await chromium.launch({ args: ['--no-sandbox'] });
+  const browser = await chromium.launch(process.env.CHROME ? { executablePath: process.env.CHROME, args: ['--no-sandbox'] } : { args: ['--no-sandbox'] });
   const ctx = await browser.newContext({ viewport: { width: 800, height: 1180 }, deviceScaleFactor: 1 });
   const page = await ctx.newPage();
   const errores = [];
@@ -13,9 +13,11 @@ const assert = require('assert');
     if (req.method() === 'POST') { recibidos.push(JSON.parse(req.postData())); return route.fulfill({ status: 200, contentType: 'application/json', body: '{"ok":true}' }); }
     return route.fulfill({ status: 200, contentType: 'application/json', body: '{"ok":true,"semana":null,"areas":{}}' });
   });
+  // simula app sin URL configurada (config.js real ya trae la URL)
+  await ctx.route('**/config.js*', (r) => r.fulfill({ status: 200, contentType: 'application/javascript', body: "window.STOCK_CONFIG = { APPS_SCRIPT_URL: '' };" }));
   await page.goto('http://localhost:8765/');
   await page.waitForSelector('.area');
-  assert.equal(await page.locator('.area').count(), 12);
+  assert.equal(await page.locator('.area').count(), 14);
   await page.screenshot({ path: 'tests/capturas/1-inicio.png', fullPage: true });
 
   // abrir área sin responsable pide nombre
@@ -60,7 +62,7 @@ const assert = require('assert');
   await page.click('a[aria-label="Ver resumen del área"]');
   await page.waitForSelector('.contadores');
   const cont = await page.locator('.contador b').allTextContents();
-  assert.deepEqual(cont, ['3', '1', '30']);
+  assert.deepEqual(cont, ['3', '1', '31']);
   await page.screenshot({ path: 'tests/capturas/4-resumen.png', fullPage: true });
   // enviar sin URL -> cola
   await page.click('[data-acc=enviar]');
@@ -78,7 +80,7 @@ const assert = require('assert');
   assert.equal(recibidos.length, 1);
   const env = recibidos[0];
   assert.equal(env.area_id, 'camara-negativa'); assert.equal(env.responsable, 'Estéfano');
-  assert.equal(env.items.length, 34);
+  assert.equal(env.items.length, 35);
   assert.equal(env.items[0].cantidad, 1.5);
   assert.equal(env.items[2].cantidad, 0);       // No hay = 0
   assert.equal(env.items[5].cantidad, null);    // sin contar = null
@@ -95,7 +97,7 @@ const assert = require('assert');
   await page.reload(); await page.waitForFunction(() => !!navigator.serviceWorker.controller);
   await ctx.setOffline(true);
   await page.reload(); await page.waitForSelector('.area');
-  assert.equal(await page.locator('.area').count(), 12);
+  assert.equal(await page.locator('.area').count(), 14);
   await page.click('text=Pre-frío'); await page.waitForSelector('.producto');
   await page.click('[data-k="7"]');
   await page.click('a[aria-label="Ver resumen del área"]'); await page.click('[data-acc=enviar]');
